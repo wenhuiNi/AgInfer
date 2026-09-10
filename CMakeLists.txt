@@ -92,7 +92,8 @@ if(AGINFER_ENABLE_CUDA)
       message(FATAL_ERROR "FP8 requires the pinned FlashInfer CUTLASS submodule")
     endif()
     enable_language(CUDA)
-    add_library(aginfer_fp8 STATIC cpp/providers/fp8_block_gemm.cu)
+    add_library(aginfer_fp8 STATIC
+      cpp/providers/fp8_block_gemm.cu cpp/providers/fp8_block_quantize.cu)
     target_include_directories(aginfer_fp8 PUBLIC cpp PRIVATE
       ${AGINFER_CUTLASS_ROOT}/include ${AGINFER_CUTLASS_ROOT}/tools/util/include)
     target_link_libraries(aginfer_fp8 PUBLIC CUDA::cudart)
@@ -199,6 +200,13 @@ if(BUILD_TESTING)
     target_compile_options(fp8_block_gemm_test PRIVATE
       $<$<COMPILE_LANGUAGE:CUDA>:--generate-code=arch=compute_120a,code=sm_120a>)
     add_test(NAME fp8_block_gemm_test COMMAND fp8_block_gemm_test)
+    add_executable(fp8_block_quantize_test tests/fp8_block_quantize_test.cu)
+    target_link_libraries(fp8_block_quantize_test PRIVATE aginfer_fp8)
+    set_target_properties(fp8_block_quantize_test PROPERTIES
+      CUDA_ARCHITECTURES OFF CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+    target_compile_options(fp8_block_quantize_test PRIVATE
+      $<$<COMPILE_LANGUAGE:CUDA>:--generate-code=arch=compute_120a,code=sm_120a>)
+    add_test(NAME fp8_block_quantize_test COMMAND fp8_block_quantize_test)
   endif()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/rounded-mul-add.bin

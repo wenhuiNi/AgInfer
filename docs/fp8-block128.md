@@ -9,6 +9,8 @@ by FlashRT's `cutlass_sm120_block128_fp8_gemm`. It consumes the existing pinned
 FlashInfer CUTLASS submodule (`b46b16d003484063bca4ed365e44095c4c6ed633`).
 CUDA 12.8 compiles real SM120a SASS; no PTX fallback is requested. CUTLASS's
 BSD-3-Clause notice applies to the adapted template construction.
+Disassembly contains `QMMA.16832.F32.E4M3.E4M3`: the actual multiply inputs
+are FP8, not BF16 values dequantized before a BF16 GEMM.
 
 ## Contract
 
@@ -46,9 +48,64 @@ and zero GEMM workspace. These are component gates, not model E2E or speedups.
 
 ## Remaining integration gates
 
-Next: dynamic activation quantization and fused GELU×up producer; offline
-weight/scale packing; explicit FP8 physical operands and provider payload in
+Next: offline weight/scale packing; explicit FP8 physical operands and provider payload in
 AIM; per-region real-input sensitivity; original action accuracy gates,
 changed-input/restore and held-out controls; one short alternating paired
 E2E timing. Keep the full three-image/968-token/ten-step input profile. Do not
 replace existing BF16 execution or report model acceleration before these pass.
+
+## Fused activation producer
+
+`Fp8BlockQuantize` accepts BF16 [M,K], or packed gate/up BF16 [M,2K]. The
+packed mode computes GELU-tanh, rounds to BF16, multiplies by up, rounds to
+BF16 again, and quantizes the register values directly. It preserves the
+existing activation rounding before the explicitly new FP8 quantization.
+One warp owns a 128-element scale block (four values per lane); it computes
+amax with warp shuffles, without shared-memory barriers. Both modes emit
+contiguous E4M3FN [M,K] and row-major FP32 [M,K/128] dequantization scales.
+
+The scale is `max(amax/448, FLT_MIN)`, or 1 for an all-zero block. Conversion
+is round-to-nearest-even with finite saturation. A block containing a NaN or
+infinity produces NaN scale and data, rather than silently ignoring the bad
+value during amax reduction. The downstream finite-data contract still applies.
+Prepare validates buffers and shape; caller-owned addresses stay fixed.
+Execute needs no workspace, allocation, synchronization or data-dependent
+dispatch. Build/run `fp8_block_quantize_test` for exhaustive BF16 quantization,
+independent CPU byte/scale comparison, original materialized GELU×up comparison,
+zero/invalid handling and poisoned Graph input-change/restore tests.
+Finite blocks compare exactly; invalid blocks check NaN propagation rather
+than requiring a particular NaN payload.
+
+For M968/K16384, removing the intermediate BF16 activation eliminates one
+31,719,424-byte write and its reread per producer. This saving is relative to
+**materialized BF16 activation followed by FP8 quantization**, not the currently
+deployed BF16-only path.
+
+### Local real-input result (not model E2E)
+
+One prefix layer-0 norm2 capture and checkpoint weights were used to form the
+real packed gate/up input. Down weights were quantized offline per 128×128
+block. Baseline and candidate use the **same FP8 down GEMM**; only producer
+fusion changes. The unfused baseline uses the existing tiled prefill GELU
+kernel followed by the new standalone block quantizer. Full FP8 activation
+bytes, scales and 1,982,464 down-output elements match bit-for-bit. Captures
+contain 3 and 2 kernel nodes respectively, with output poisoning verified.
+
+One short RTX 5090/CUDA 12.8 alternating trial (8 graph replays per arm per
+round) measured the activation + quantization + down-GEMM boundary:
+
+| Round order | Materialized (µs) | Fused (µs) |
+|---|---:|---:|
+| A/B | 252.532 | 225.828 |
+| B/A | 253.948 | 225.276 |
+| A/B | 253.368 | 225.748 |
+
+Median 253.368 → 225.748 µs, a 10.90% local reduction. These hot-buffer,
+unlocked-clock results are not model P50/P95 or a promised E2E speedup.
+
+Separately, the FP8 down output versus the BF16 down output on this input has
+cosine 0.9997978915, relative L2 0.02010415, max absolute error 4.0 and p99
+absolute error 0.3125. This diagnoses **quantization error**, not fusion error;
+it does not pass or replace the model's action gates. Do not enable blanket
+FP8 conversion based on this local performance result. Region selection and
+final-action/held-out accuracy remain required before deployment.
