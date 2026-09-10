@@ -6,6 +6,8 @@ option(AGINFER_ENABLE_CUDA
 option(AGINFER_ENABLE_FLASHINFER_ATTENTION
        "Build the pinned FlashInfer attention provider when targeting SM120" ON)
 option(AGINFER_BUILD_COMPILER_TOOLS "Build offline CUDA compiler selection tools" ON)
+option(AGINFER_ENABLE_EXPERIMENTAL_FP8
+       "Build prepared SM120 block128 FP8 components (not an AIM precision mode)" OFF)
 option(AGINFER_VERIFY_AIM_CHECKSUMS
        "Verify all AIM container checksums on load (always enabled in Debug)" OFF)
 set(AGINFER_AIM_CHECKSUMS_ENABLED
@@ -80,6 +82,25 @@ if(AGINFER_ENABLE_CUDA)
     cpp/providers/aot_vision_attention.cc
     cpp/providers/cublaslt_linear.cc)
   target_link_libraries(aginfer_runtime PRIVATE CUDA::cublasLt CUDA::cudart)
+  if(AGINFER_ENABLE_EXPERIMENTAL_FP8)
+    if(NOT AGINFER_CUDA_ARCH STREQUAL "120")
+      message(FATAL_ERROR "Experimental block128 FP8 requires exact SM120")
+    endif()
+    set(AGINFER_CUTLASS_ROOT
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/flashinfer/3rdparty/cutlass)
+    if(NOT EXISTS ${AGINFER_CUTLASS_ROOT}/include/cutlass/detail/blockwise_scale_layout.hpp)
+      message(FATAL_ERROR "FP8 requires the pinned FlashInfer CUTLASS submodule")
+    endif()
+    enable_language(CUDA)
+    add_library(aginfer_fp8 STATIC cpp/providers/fp8_block_gemm.cu)
+    target_include_directories(aginfer_fp8 PUBLIC cpp PRIVATE
+      ${AGINFER_CUTLASS_ROOT}/include ${AGINFER_CUTLASS_ROOT}/tools/util/include)
+    target_link_libraries(aginfer_fp8 PUBLIC CUDA::cudart)
+    set_target_properties(aginfer_fp8 PROPERTIES
+      CUDA_ARCHITECTURES OFF CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+    target_compile_options(aginfer_fp8 PRIVATE
+      $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr;--generate-code=arch=compute_120a,code=sm_120a>)
+  endif()
   if(AGINFER_BUILD_COMPILER_TOOLS)
     add_executable(aginfer_constant_eval tools/constant_eval.cc)
     target_compile_features(aginfer_constant_eval PRIVATE cxx_std_17)
@@ -170,6 +191,15 @@ option(AGINFER_BUILD_CUDA_TESTS "Build the real target-arch CUDA execution test"
 set(AGINFER_CUDA_TEST_ARCH "${AGINFER_CUDA_ARCH}" CACHE STRING
     "CUDA architecture number for the synthetic execution test")
 if(BUILD_TESTING)
+  if(AGINFER_ENABLE_CUDA AND AGINFER_ENABLE_EXPERIMENTAL_FP8 AND AGINFER_BUILD_CUDA_TESTS)
+    add_executable(fp8_block_gemm_test tests/fp8_block_gemm_test.cu)
+    target_link_libraries(fp8_block_gemm_test PRIVATE aginfer_fp8)
+    set_target_properties(fp8_block_gemm_test PROPERTIES
+      CUDA_ARCHITECTURES OFF CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+    target_compile_options(fp8_block_gemm_test PRIVATE
+      $<$<COMPILE_LANGUAGE:CUDA>:--generate-code=arch=compute_120a,code=sm_120a>)
+    add_test(NAME fp8_block_gemm_test COMMAND fp8_block_gemm_test)
+  endif()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/rounded-mul-add.bin
     COMMAND ${CMAKE_COMMAND} -E env PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src
