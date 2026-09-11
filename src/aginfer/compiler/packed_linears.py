@@ -78,8 +78,10 @@ def pack_shared_linears(schedule, placements, selections):
         outs = tuple(schedule.values[o.value_id].type for o in operands if o.access == A.WRITE)
         payload = packed.to_bytes()
         cap = ProviderCapability(1,1,0,f'cublaslt={packed.linear.cublaslt_version}',
-            'cublaslt.linear.packed_rows.v1',hashlib.sha256(payload).hexdigest(),packed.problem.target_arch,
-            LoweringKind.GEMM,'packed_linear',ins,outs,(('batch',packed.batch),),False,packed.workspace_bytes)
+            'cublaslt.linear.direct_rows.v1' if packed.direct_io else 'cublaslt.linear.packed_rows.v1',
+            hashlib.sha256(payload).hexdigest(),packed.problem.target_arch,
+            LoweringKind.GEMM,'packed_linear',ins,outs,
+            (('batch',packed.batch),('direct_io',True)) if packed.direct_io else (('batch',packed.batch),),False,packed.workspace_bytes)
         command = ProviderCommand(CommandTag.CUBLASLT_MATMUL,1,1,0,cap.digest,operands,payload,
             workspace_bytes=packed.workspace_bytes,capture_safe=False)
         covered = tuple(sorted(i for index in indices for i in records[index].covered_execution_indices))

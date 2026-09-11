@@ -1,6 +1,6 @@
 # Shared-weight row-packed linears
 
-`compile --packed-linears FILE` opts into a fixed pack/GEMM/unpack form. It
+`compile --packed-linears FILE` opts into a fixed row-packed linear form. It
 combines independent inputs sharing immutable weights **and bias** into rows
 of one GEMM, then copies each output back to its planned tensor. It is not
 quantization, strided-batched GEMM, or merely shared-call interleaving. It
@@ -51,7 +51,7 @@ total workspace bytes at 24 and 32 zero reserved bytes. Provider/tag/ABI are
 shared bias read, B output writes. Inputs/outputs are dense row-major;
 weights are `[N,K]`, bias `[N]`, and the computation is `X @ W.T + bias`.
 
-Caller-owned workspace is 256-byte aligned and exactly the declared size.
+For minor version 0, caller-owned workspace is 256-byte aligned and exactly the declared size.
 Packed X starts at zero; packed Y starts after the 256-byte-rounded total X
 bytes; inner GEMM workspace follows the rounded total Y bytes. Only the inner
 workspace bytes are passed to cuBLASLt. The provider validates device ownership,
@@ -60,6 +60,34 @@ Prepare resolves descriptors and checks architecture, library version and the
 fixed algorithm. Execute only issues B D2D copies, the prepared GEMM and B D2D
 copies on the caller stream. There is no allocation, heuristic search, weight
 repacking, synchronization or JIT in Execute. Capture retains stable addresses.
+
+## Direct contiguous rows (payload minor version 1)
+
+`PackedLinearPayload(batch, linear, direct_io=True)` uses the **same inner
+GEMM** but requires inputs and outputs to already occupy consecutive slices.
+The header minor version at offset 10 becomes 1; no other reserved fields are
+repurposed. Its workspace is exactly the inner GEMM workspace, including zero
+when the fixed algorithm needs none. Old minor-0 packages keep their copies;
+older runtimes refuse minor 1 instead of interpreting it as the old form.
+
+The offline planner coallocates each input group and output group into separate
+arena blocks. Every slice must have a byte size divisible by 256. The whole
+block is reserved from the earliest member write to the latest member use;
+not-yet-produced and already-consumed slices cannot be lent to another command.
+Members retain distinct SSA roots, tensor sizes and operands, with contiguous
+offsets. Producers and consumers use those planned addresses directly. This
+is layout planning, not an in-place alias between live tensors.
+
+Only complete equally-sized temporary roots qualify. External inputs, terminal
+outputs, state, byte-offset slices, repeated roots, roots shared between groups,
+and non-256-byte arena alignment are refused. These conservative constraints
+are explicit limitations, not implicit fallback. Each liveness replan derives
+the same grouping from the direct payload, including after constant folding.
+Prepare verifies every neighbor address and retains the existing device, extent,
+overlap and inner GEMM alignment checks. It does not infer direct mode from
+accidentally adjacent buffers. The prepared direct Execute has no pack/unpack
+copies; only the fixed GEMM runs. No kernel arithmetic, weights or input profile
+changes are implied by this form. Model acceptance is recorded separately below.
 
 ## First full-profile pi0.5 acceptance
 
@@ -90,6 +118,42 @@ action cosine/max/p99 remained 0.999996354354 / 0.003939121962 / 0.003015001118,
 passing unchanged gates of cosine >= .99999, max <= .006 and p99 <= .005.
 There is no new held-out or second-model certification. The form is opt-in;
 all other GEMM shapes remain unchanged.
+
+### Direct down acceptance
+
+The [direct down selection](../examples/pi05-vision-direct-rows.json) differs
+from the copy-based down selection only in the explicit minor-1 layout form.
+All 27 groups keep their identical inner algorithm. Serialized inspection
+confirmed contiguous input/output groups and nonoverlapping live arena ranges
+for 3786 values; all other command payloads and logical operands stayed fixed.
+
+| Metric | Copy-based down | Direct down |
+|---|---:|---:|
+| Commands / GEMMs per Enqueue | 2857 / 1117 | 2857 / 1117 |
+| Graph nodes | 4209 | 4047 |
+| Arena bytes | 122,224,640 | 135,446,528 |
+| Workspace bytes | 16,761,048 | 14,992,384 |
+| Graph-on A/B pair, ms | 44.379936 | 44.075840 |
+| Graph-on B/A pair, ms | 44.968895 | 44.126816 |
+
+This removes 162 D2D copies per Enqueue, totaling 452,542,464 copied bytes
+(twice that amount for logical reads plus writes). Union lifetime reservations
+increase total arena-plus-workspace by 11,453,224 bytes, about 10.92 MiB.
+Copy-free does not mean a smaller arena. The single short model AB/BA round
+improved mean latency from 44.674416 to 44.101328 ms, about **1.28%**.
+The prior experiment's different absolute latency is not an additional gain.
+Both arms used Graph on, all three cameras and the full original profile.
+Original and changed-mask outputs remained bit-identical; original official
+action metrics/gates above, repeat, restore and output-poison passed, with
+zero fallback and ten total Enqueues. No new held-out certification is claimed.
+
+The preceding eight-boundary Graph microcheck measured 90.386/90.482 versus
+81.930/82.008 microseconds, with 8 versus 2 nodes per boundary. This is a
+synthetic timing diagnostic, not model accuracy evidence. Ten public GPU
+cells (copy/direct across F32 batches 2/3/8, attention-output shape, BF16
+batch 2/M50) passed full-output, nonzero-bias and replay/change/restore gates.
+CPU wire tests also pass with CUDA disabled. The direct selection is explicit;
+the old copy-based recipe is retained for compatibility and comparison.
 
 The public [pi0.5 selection](../examples/pi05-vision-packed-linears.json)
 contains **only down**. Pass it as `--packed-linears

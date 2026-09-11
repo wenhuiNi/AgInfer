@@ -520,7 +520,11 @@ def replan_memory_for_commands(
                 _align(allocation.byte_size, base_plan.alignment),
             )
         )
-    placed, arena_bytes, peak_live = _allocate_intervals(pending, base_plan.alignment)
+    from .coallocate import direct_row_groups, allocate_coalesced
+    groups = direct_row_groups(records, roots, allocations)
+    if groups and base_plan.alignment != 256:
+        raise ValidationError('direct rows require the fixed 256-byte arena alignment')
+    placed, arena_bytes, peak_live = allocate_coalesced(pending, groups, base_plan.alignment)
     intervals = tuple(
         LivenessInterval(
             value_id,

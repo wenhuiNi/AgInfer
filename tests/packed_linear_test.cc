@@ -36,9 +36,13 @@ int main(int argc,char**argv){try{
   std::vector<void*> allocations;
   auto alloc=[&](std::uint64_t n){void* ptr=nullptr;if(n){Cuda(cudaMalloc(&ptr,n));allocations.push_back(ptr);}return ptr;};
   std::vector<CommandBuffer> b(2*p.batch+2);
+  auto direct_x=p.direct_io?alloc(p.batch*p.input_bytes):nullptr;
+  auto direct_y=p.direct_io?alloc(p.batch*p.output_bytes):nullptr;
   for(unsigned i=0;i<b.size();++i){
     b[i].bytes=i<p.batch?p.input_bytes:i==p.batch?old.n*old.k*scalar:i==p.batch+1?old.n*scalar:p.output_bytes;
-    b[i].data=alloc(b[i].bytes);b[i].access=i<p.batch+2?CommandOperandAccess::kRead:CommandOperandAccess::kWrite;
+    b[i].data=p.direct_io && i<p.batch?static_cast<char*>(direct_x)+i*p.input_bytes:
+      p.direct_io && i>=p.batch+2?static_cast<char*>(direct_y)+(i-p.batch-2)*p.output_bytes:alloc(b[i].bytes);
+    b[i].access=i<p.batch+2?CommandOperandAccess::kRead:CommandOperandAccess::kWrite;
   }
   std::vector<std::uint8_t> original_x;
   for(unsigned i=0;i<p.batch+2;++i){
@@ -68,7 +72,7 @@ int main(int argc,char**argv){try{
   cudaGraph_t graph;cudaGraphExec_t exec;
   Cuda(cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal));Ok(command->Execute(stream));
   Cuda(cudaStreamEndCapture(stream,&graph));std::size_t nodes=0;Cuda(cudaGraphGetNodes(graph,nullptr,&nodes));
-  Check(nodes>2*p.batch);Cuda(cudaGraphInstantiate(&exec,graph,0));
+  Check(p.direct_io ? nodes>0 && nodes<=2 : nodes>2*p.batch);Cuda(cudaGraphInstantiate(&exec,graph,0));
   std::vector<std::vector<std::uint8_t>> initial(p.batch);
   for(int variant=0;variant<3;++variant){
     if(variant==1)Cuda(cudaMemsetAsync(b[0].data,0,b[0].bytes,stream));
@@ -84,17 +88,19 @@ int main(int argc,char**argv){try{
       if(variant==2)Check(a==initial[i]);
     }
   }
-  for(int variant=0;variant<9;++variant){
+  for(int variant=0;variant<(p.direct_io?11:9);++variant){
     auto bad=b;auto ws=work;auto mod=module;
     if(variant==0)bad.back().data=bad.front().data;
     if(variant==1)--bad.front().bytes;
     if(variant==2)--ws.bytes;
-    if(variant==3)ws.data=bad.front().data;
+    if(variant==3)ws.data=static_cast<char*>(bad.front().data)+1;
     if(variant==4)bad.back().data=static_cast<char*>(bad[0].data)+scalar;
     if(variant==5)bad[1].access=CommandOperandAccess::kWrite;
     if(variant==6)mod.arch=90;
     if(variant==7)bad[0].data=original_x.data();
     if(variant==8)bad.back().data=bad[bad.size()-2].data;
+    if(variant==9)std::swap(bad[0].data,bad[1].data);
+    if(variant==10)std::swap(bad.back().data,bad[bad.size()-2].data);
     std::unique_ptr<PreparedCommand> rejected;Check(!PreparePackedLinear(payload,bad,ws,mod,&rejected).ok());Check(!rejected);
   }
   Cuda(cudaGraphExecDestroy(exec));Cuda(cudaGraphDestroy(graph));Cuda(cudaStreamDestroy(stream));

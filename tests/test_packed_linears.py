@@ -45,6 +45,8 @@ class PackedLinearTests(unittest.TestCase):
             self.assertEqual(p.batch,3)
             self.assertEqual(p.problem,replace(original.problem,m=768))
             self.assertEqual(p.linear,replace(original,problem=p.problem,workspace_bytes=original.workspace_bytes*3))
+        direct=json.loads((Path(__file__).resolve().parents[1]/'examples/pi05-vision-direct-rows.json').read_text())
+        self.assertEqual(read_packed_algorithms(direct),tuple(replace(p,direct_io=True) for p in selected))
 
     def test_wire_and_workspace(self):
         for batch in (2,3,8):
@@ -54,6 +56,9 @@ class PackedLinearTests(unittest.TestCase):
                 self.assertEqual(PackedLinearPayload.from_bytes(p.to_bytes()),p)
                 self.assertEqual(p.output_offset%256,0)
                 self.assertEqual(p.gemm_offset%256,0)
+                direct=replace(p,direct_io=True)
+                self.assertEqual(PackedLinearPayload.from_bytes(direct.to_bytes()),direct)
+                self.assertEqual(direct.workspace_bytes,p.linear.workspace_bytes)
                 for offset in (0,8,10,12,16,24,32,63,64,255):
                     bad=bytearray(p.to_bytes());bad[offset]^=128
                     with self.assertRaises((FormatError,ValidationError)):PackedLinearPayload.from_bytes(bad)
@@ -61,6 +66,8 @@ class PackedLinearTests(unittest.TestCase):
             with self.assertRaises(ValidationError):PackedLinearPayload(batch,linear())
         with self.assertRaises(ValidationError):PackedLinearPayload(3,linear(257))
         with self.assertRaises(ValidationError):PackedLinearPayload(8,linear(8192,32768,32768))
+        with self.assertRaises(ValidationError):PackedLinearPayload(3,linear(12,4,4),True)
+        with self.assertRaises(ValidationError):PackedLinearPayload(3,linear(768),1)
 
     def test_fused_groups_dependencies_and_memory(self):
         for count in (2,3,8):
@@ -118,4 +125,5 @@ if __name__=='__main__':
             merged=replace(p,problem=replace(p.problem,m=p.problem.m*batch),workspace_bytes=p.workspace_bytes*batch)
             (root/(name+'.original.bin')).write_bytes(p.to_bytes())
             (root/(name+'.packed.bin')).write_bytes(PackedLinearPayload(batch,merged).to_bytes())
+            (root/(name+'.direct.bin')).write_bytes(PackedLinearPayload(batch,merged,True).to_bytes())
     else: unittest.main()

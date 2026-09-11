@@ -294,6 +294,7 @@ if(BUILD_TESTING)
     foreach(form f32x2 f32x3 f32x8 bf16x2 f32attnx3)
       list(APPEND AGINFER_PACKED_LINEAR_FIXTURES
         ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.original.bin
+        ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.direct.bin
         ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.packed.bin)
     endforeach()
     add_custom_command(OUTPUT ${AGINFER_PACKED_LINEAR_FIXTURES}
@@ -311,6 +312,8 @@ if(BUILD_TESTING)
     add_dependencies(packed_linear_test packed_linear_fixture)
     add_test(NAME packed_linear_test COMMAND packed_linear_test
       ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/f32x3.original.bin ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/f32x3.packed.bin)
+    add_test(NAME packed_linear_direct_test COMMAND packed_linear_test
+      ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/f32x3.original.bin ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/f32x3.direct.bin)
   if(AGINFER_ENABLE_CUDA AND AGINFER_BUILD_CUDA_TESTS AND AGINFER_CUDA_ARCH STREQUAL "120")
     add_executable(packed_linear_cuda_test tests/packed_linear_test.cc)
     target_compile_definitions(packed_linear_cuda_test PRIVATE TEST_CUDA=1)
@@ -321,6 +324,8 @@ if(BUILD_TESTING)
     foreach(form f32x2 f32x3 f32x8 bf16x2 f32attnx3)
       add_test(NAME packed_linear_cuda_${form} COMMAND packed_linear_cuda_test
         ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.original.bin ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.packed.bin)
+      add_test(NAME packed_linear_direct_cuda_${form} COMMAND packed_linear_cuda_test
+        ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.original.bin ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.direct.bin)
     endforeach()
     add_executable(grouped_softmax_cuda_test tests/grouped_softmax_test.cc)
     target_compile_features(grouped_softmax_cuda_test PRIVATE cxx_std_20)

@@ -17,9 +17,10 @@ def aligned(n):
 class PackedLinearPayload:
     batch: int
     linear: CublasLtLinearPayload
+    direct_io: bool = False
 
     def __post_init__(self):
-        if (type(self.batch) is not int or not 2 <= self.batch <= 8
+        if (type(self.direct_io) is not bool or type(self.batch) is not int or not 2 <= self.batch <= 8
                 or not isinstance(self.linear, CublasLtLinearPayload)):
             raise ValidationError('packed linear requires 2..8 inputs and a fixed linear payload')
         p = self.linear.problem
@@ -28,6 +29,8 @@ class PackedLinearPayload:
                 or max(self.linear.alignments) > 256 or self.linear.workspace_bytes > 64 * 1024**2
                 or self.gemm_offset > 256 * 1024**2):
             raise ValidationError('packed linear exceeds the delivered extent/alignment/workspace envelope')
+        if self.direct_io and (self.input_bytes % 256 or self.output_bytes % 256):
+            raise ValidationError('direct packed slices must preserve 256-byte alignment')
 
     @property
     def problem(self): return self.linear.problem
@@ -42,10 +45,10 @@ class PackedLinearPayload:
     @property
     def gemm_offset(self): return self.output_offset + aligned(self.batch * self.output_bytes)
     @property
-    def workspace_bytes(self): return self.gemm_offset + self.linear.workspace_bytes
+    def workspace_bytes(self): return (0 if self.direct_io else self.gemm_offset) + self.linear.workspace_bytes
 
     def to_bytes(self):
-        return HEADER.pack(MAGIC, 1, 0, self.batch, self.problem.m // self.batch,
+        return HEADER.pack(MAGIC, 1, int(self.direct_io), self.batch, self.problem.m // self.batch,
                            self.workspace_bytes, bytes(32)) + self.linear.to_bytes()
 
     @classmethod
@@ -53,7 +56,8 @@ class PackedLinearPayload:
         try:
             if len(data) != 256: raise ValueError('size')
             h = HEADER.unpack(bytes(data[:64]))
-            result = cls(h[3], CublasLtLinearPayload.from_bytes(data[64:]))
+            if h[2] not in (0, 1): raise ValueError('minor version')
+            result = cls(h[3], CublasLtLinearPayload.from_bytes(data[64:]), bool(h[2]))
             if result.to_bytes() != bytes(data): raise ValueError('noncanonical')
             return result
         except (ValueError, TypeError, ValidationError) as e:

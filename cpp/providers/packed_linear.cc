@@ -35,14 +35,14 @@ Status PreparePackedLinear(std::span<const std::uint8_t> payload,std::span<const
   out->reset();
   PackedLinearPayloadView p;
   auto status=ParsePackedLinearPayload(payload.data(),payload.size(),&p);if(!status.ok())return status;
-  if(module.arch!=p.linear.target_arch || b.size()!=2*p.batch+2 || !workspace.data
+  if(module.arch!=p.linear.target_arch || b.size()!=2*p.batch+2 || (!workspace.data && p.workspace_bytes)
       || reinterpret_cast<std::uintptr_t>(workspace.data)%256 || workspace.bytes!=p.workspace_bytes)return bad();
   int device=0;auto cs=cudaGetDevice(&device);if(cs!=cudaSuccess)return bad();
   auto owns=[&](const void* pointer) {
     cudaPointerAttributes attr{};auto s=cudaPointerGetAttributes(&attr,pointer);
     return s==cudaSuccess && attr.type==cudaMemoryTypeDevice && attr.device==device;
   };
-  if(!owns(workspace.data))return bad();
+  if(p.workspace_bytes && !owns(workspace.data))return bad();
   const auto scalar=p.linear.dtype==CublasLtDType::kF32?4U:2U;
   std::vector<std::uint64_t> sizes;
   for(std::size_t i=0;i<b.size();++i) {
@@ -50,19 +50,29 @@ Status PreparePackedLinear(std::span<const std::uint8_t> payload,std::span<const
     auto access=i<p.batch+2?CommandOperandAccess::kRead:CommandOperandAccess::kWrite;
     if(!b[i].data || b[i].bytes<bytes || b[i].access!=access
         || reinterpret_cast<std::uintptr_t>(b[i].data)%scalar || !owns(b[i].data)
-        || Overlap(b[i].data,bytes,workspace.data,workspace.bytes))return bad();
+        || (workspace.bytes && Overlap(b[i].data,bytes,workspace.data,workspace.bytes)))return bad();
     sizes.push_back(bytes);
   }
   for(std::size_t i=p.batch+2;i<b.size();++i)
     for(std::size_t j=0;j<i;++j)
       if(Overlap(b[i].data,sizes[i],b[j].data,sizes[j]))return bad();
   auto command=std::make_unique<PackedLinear>();
-  command->packed_x=static_cast<char*>(workspace.data);command->packed_y=command->packed_x+p.output_offset;
+  if(p.direct_io) {
+    for(unsigned i=0;i<p.batch;++i) {
+      if(reinterpret_cast<std::uintptr_t>(b[i].data)!=reinterpret_cast<std::uintptr_t>(b[0].data)+i*p.input_bytes
+          || reinterpret_cast<std::uintptr_t>(b[p.batch+2+i].data)!=reinterpret_cast<std::uintptr_t>(b[p.batch+2].data)+i*p.output_bytes)return bad();
+    }
+    command->packed_x=static_cast<char*>(b[0].data);
+    command->packed_y=static_cast<char*>(b[p.batch+2].data);
+  } else {
+    command->packed_x=static_cast<char*>(workspace.data);command->packed_y=command->packed_x+p.output_offset;
+    for(unsigned i=0;i<p.batch;++i){command->inputs.push_back(b[i].data);command->outputs.push_back(b[p.batch+2+i].data);}
+  }
   command->input_bytes=p.input_bytes;command->output_bytes=p.output_bytes;
-  for(unsigned i=0;i<p.batch;++i){command->inputs.push_back(b[i].data);command->outputs.push_back(b[p.batch+2+i].data);}
   status=CublasLtLinearCommand::Prepare(payload.data()+64,192,
     {command->packed_x,b[p.batch].data,b[p.batch+1].data,command->packed_y,
-     p.linear.workspace_bytes?command->packed_x+p.gemm_offset:nullptr,p.linear.workspace_bytes},&command->linear);
+     p.linear.workspace_bytes?(p.direct_io?static_cast<char*>(workspace.data):command->packed_x+p.gemm_offset):nullptr,
+     p.linear.workspace_bytes},&command->linear);
   if(status.ok())*out=std::move(command);
   return status;
 }
