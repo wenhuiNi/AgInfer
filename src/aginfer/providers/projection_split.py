@@ -12,6 +12,7 @@ from ..schema import CudaArch
 PAYLOAD = struct.Struct('<8sHHII3IQ32s56s')
 MAGIC = b'AIPSP1\0\0'
 PAIR_MAGIC = b'AIPSP2\0\0'
+F32_MAGIC = b'AIPSF1\0\0'
 
 
 @dataclass(frozen=True)
@@ -19,9 +20,12 @@ class ProjectionSplitProblem:
     target_arch: CudaArch
     rows: int
     widths: tuple[int, ...]
+    dtype: str = 'bf16'
 
     def __post_init__(self):
-        if (self.target_arch != CudaArch.SM120 or type(self.rows) is not int or not 1 <= self.rows <= 2048
+        if (self.dtype not in ('bf16', 'f32') or not isinstance(self.widths, tuple)
+                or (self.dtype == 'f32' and len(self.widths) != 3)
+                or self.target_arch != CudaArch.SM120 or type(self.rows) is not int or not 1 <= self.rows <= 2048
                 or not isinstance(self.widths, tuple) or len(self.widths) not in (2, 3)
                 or any(type(w) is not int or w <= 0 or w % 8 for w in self.widths) or sum(self.widths) > 65536):
             raise ValidationError('projection split is outside its BF16 vectorized envelope')
@@ -43,7 +47,8 @@ class ProjectionSplitPayload:
     def to_bytes(self):
         pair = len(self.problem.widths) == 2
         widths = self.problem.widths + ((0,) if pair else ())
-        return PAYLOAD.pack(PAIR_MAGIC if pair else MAGIC, 1, 0, int(self.problem.target_arch), self.problem.rows,
+        magic = F32_MAGIC if self.problem.dtype == 'f32' else PAIR_MAGIC if pair else MAGIC
+        return PAYLOAD.pack(magic, 1, 0, int(self.problem.target_arch), self.problem.rows,
                             *widths, self.module_bytes, bytes.fromhex(self.module_sha256), bytes(56))
 
     @classmethod
@@ -53,7 +58,7 @@ class ProjectionSplitPayload:
                 raise ValueError('size')
             f = PAYLOAD.unpack(data)
             widths = tuple(f[5:7] if f[0] == PAIR_MAGIC else f[5:8])
-            result = cls(ProjectionSplitProblem(CudaArch(f[3]), f[4], widths), f[8], f[9].hex())
+            result = cls(ProjectionSplitProblem(CudaArch(f[3]), f[4], widths, 'f32' if f[0] == F32_MAGIC else 'bf16'), f[8], f[9].hex())
             if result.to_bytes() != bytes(data):
                 raise ValueError('noncanonical')
             return result
@@ -88,7 +93,7 @@ def lower_projection_splits(schedule, module_bytes, module_sha256, *, excluded=(
         if any(op.execution_index in excluded for op in group):
             continue
         source = schedule.values[value_id].type
-        if (source.dtype != 'bf16' or source.device != 'cuda' or len(source.shape) != 3
+        if (source.dtype not in ('bf16', 'f32') or source.device != 'cuda' or len(source.shape) != 3
                 or source.shape[0] != 1 or source.layout != 'row_major'):
             continue
         if any(dict(op.attributes).get('axis') != 2 for op in group):
@@ -99,19 +104,19 @@ def lower_projection_splits(schedule, module_bytes, module_sha256, *, excluded=(
         valid = True
         for op, width in zip(group, widths):
             attrs = dict(op.attributes)
-            expected = TensorSignature('bf16', (1, source.shape[1], width), 'row_major', 'cuda')
+            expected = TensorSignature(source.dtype, (1, source.shape[1], width), 'row_major', 'cuda')
             valid &= (attrs == {'axis': 2, 'start': start, 'stop': start + width}
                       and len(op.outputs) == 1 and schedule.values[op.outputs[0]].type == expected)
             start += width
         if not valid or start != source.shape[2]:
             continue
         try:
-            problem = ProjectionSplitProblem(CudaArch.SM120, source.shape[1], widths)
+            problem = ProjectionSplitProblem(CudaArch.SM120, source.shape[1], widths, source.dtype)
         except ValidationError:
             continue
         payload = ProjectionSplitPayload(problem, module_bytes, module_sha256).to_bytes()
         output_types = tuple(schedule.values[op.outputs[0]].type for op in group)
-        cap = ProviderCapability(2, 1, 0, 'aginfer-aot-cuda=1', 'aginfer.projection_split.bf16.v1',
+        cap = ProviderCapability(2, 1, 0, 'aginfer-aot-cuda=1', f'aginfer.projection_split.{source.dtype}.v1',
             hashlib.sha256(payload).hexdigest(), CudaArch.SM120, LoweringKind.MEMORY,
             'split_projection', (source,), output_types, (('axis', 2), ('widths', widths)), False, 0)
         # A candidate capability is not a manufactured capture/numerical receipt.

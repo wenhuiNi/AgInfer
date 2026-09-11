@@ -26,6 +26,46 @@ def projection_program(rows=50, widths=(32, 8, 8), bias=0.0, dtype=DType.BF16, n
 
 
 class ProjectionFusionTests(unittest.TestCase):
+    def test_f32_widened_weights_and_nonzero_bias_packing(self):
+        p = projection_program(rows=256, dtype=DType.F32)
+        f = p.functions[0]; ops=[]
+        for op in f.body.ops:
+            if op.opcode in ('constant_ref', 'constant'):
+                out=op.outputs[0]
+                raw=Value(out.value_id+'.source',replace(out.type,dtype=DType.BF16))
+                ops += [Op('constant_ref',(),(raw,),attributes(namespace='weights',name=out.value_id)),
+                        Op('cast',(raw.value_id,),(out,),attributes(dtype='f32'))]
+            else:
+                ops.append(op)
+        p=replace(p,functions=(replace(f,body=Region(tuple(ops))),))
+        self.assertFalse(fuse_projections(p).groups)
+        fused=fuse_projections(p,f32_qkv=True)
+        self.assertEqual(len(fused.groups),1)
+        self.assertEqual(fused.program.functions[0].outputs,f.outputs)
+        self.assertEqual(sum(op.opcode=='linear' for op in fused.program.functions[0].body.ops),1)
+        bias_spec=next(s for s in fused.constants.values() if len(s['shape'])==1)
+        self.assertEqual([s['name'] for s in bias_spec['parts']],['b0','b1','b2'])
+        self.assertNotIn('zero',bias_spec)
+        split=lower_projection_splits(build_execution_schedule(fused.program),64000,'6'*64)
+        self.assertEqual(len(split.commands),1)
+        payload=decode_command_payload(split.commands[0].command)
+        self.assertEqual(payload.problem.dtype,'f32')
+        self.assertEqual(payload.to_bytes()[:8],b'AIPSF1\0\0')
+        self.assertEqual(ProjectionSplitPayload.from_bytes(payload.to_bytes()),payload)
+        # Direct F32 parameters or literal biases are not widened BF16 sources.
+        self.assertFalse(fuse_projections(projection_program(rows=256,dtype=DType.F32),f32_qkv=True).groups)
+        class Source:
+            namespaces=('weights',)
+            def tensor(self,namespace,name):
+                w=(32,8,8)[int(name[-1])]; shape=(w,) if name[0]=='b' else (w,16)
+                return DerivedTensor('BF16',shape,w*2 if name[0]=='b' else w*32)
+            def iter_chunks(self,namespace,name,*,chunk_size):
+                data=bytes([int(name[-1])+1])*self.tensor(namespace,name).byte_length
+                for i in range(0,len(data),chunk_size):yield data[i:i+chunk_size]
+        view=FusionConstantView(Source(),fused.constants)
+        bias_name=next(n for n,s in fused.constants.items() if s is bias_spec)
+        self.assertEqual(b''.join(view.iter_chunks(NAMESPACE,bias_name,chunk_size=7)),bytes([1])*64+bytes([2])*16+bytes([3])*16)
+
     def test_prefill_narrow_pair_leaves_wider_projection_independent(self):
         for name in ('decoder', 'cross_attention'):
             for widths in ((32, 8, 8), (8, 32, 8), (8, 8, 32)):

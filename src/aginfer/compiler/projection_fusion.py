@@ -28,7 +28,7 @@ class FusionResult:
         return {"policy": self.policy, "static_groups": list(self.groups), "constants": self.constants}
 
 
-def fuse_projections(program, *, qkv=True, ffn=False, prefill_qkv=False, prefill_kv=False):
+def fuse_projections(program, *, qkv=True, ffn=False, prefill_qkv=False, prefill_kv=False, f32_qkv=False):
     if prefill_qkv and prefill_kv:
         raise ValidationError('prefill QKV and KV fusion policies are mutually exclusive')
     verify_program(program)
@@ -60,6 +60,7 @@ def fuse_projections(program, *, qkv=True, ffn=False, prefill_qkv=False, prefill
         insertions, removed = {}, set()
         for input_id, group in candidates.items():
             t = types[input_id]
+            is_f32 = f32_qkv and len(group) == 3 and t.dtype == DType.F32
             is_pair = False
             # GQA/MQA-shaped horizontal subgroup: keep the wider projection's
             # independent algorithm and liveness. Never identify K/V by name.
@@ -69,9 +70,9 @@ def fuse_projections(program, *, qkv=True, ffn=False, prefill_qkv=False, prefill
                     group = [(index, op) for index, op in group if op.outputs[0].type.shape[-1] == min(sizes)]
                     is_pair = True
             is_ffn = len(group) == 2 and ffn and not is_pair
-            if ((not is_ffn and not is_pair and not (len(group) == 3 and qkv)) or t.dtype != DType.BF16 or t.device != Device.CUDA
+            if ((not is_ffn and not is_pair and not is_f32 and not (len(group) == 3 and qkv)) or (t.dtype != DType.BF16 and not is_f32) or t.device != Device.CUDA
                     or t.rank != 3 or t.shape[0] != 1 or type(t.shape[1]) is not int
-                    or not 1 <= t.shape[1] <= (2048 if is_ffn or prefill_qkv or is_pair else 128) or type(t.shape[2]) is not int):
+                    or not 1 <= t.shape[1] <= (2048 if is_ffn or prefill_qkv or is_pair or is_f32 else 128) or type(t.shape[2]) is not int):
                 continue
             projections = [op for _, op in group]
             if is_ffn:
@@ -100,14 +101,35 @@ def fuse_projections(program, *, qkv=True, ffn=False, prefill_qkv=False, prefill
             if any(type(w) is not int or w <= 0 or w % 8 for w in widths) or sum(widths) > 65536:
                 continue
             weights = [producers.get(op.inputs[1]) for op in projections]
+            biases = None
+            if is_f32:
+                # Preserve the original BF16->F32 widen and nonzero bias. The
+                # packed BF16 sources are still widened offline, never narrowed.
+                def widened_source(value_id):
+                    cast = producers.get(value_id)
+                    if cast is None or cast.opcode != 'cast' or types[value_id].dtype != DType.F32:
+                        return None
+                    raw = producers.get(cast.inputs[0])
+                    if (raw is None or raw.opcode != 'constant_ref' or raw.outputs[0].type.dtype != DType.BF16
+                            or raw.outputs[0].type.shape != types[value_id].shape):
+                        return None
+                    return raw
+                weights = [widened_source(op.inputs[1]) for op in projections]
+                biases = [widened_source(op.inputs[2]) for op in projections]
+                if any(b is None for b in biases):
+                    continue
             if any(w is None or w.opcode != "constant_ref" for w in weights):
                 continue
-            if not all(zero(op.inputs[2]) for op in projections):
+            if not is_f32 and not all(zero(op.inputs[2]) for op in projections):
                 continue
             parts = [{"namespace": w.attribute("namespace"), "name": w.attribute("name"),
                       "shape": list(w.outputs[0].type.shape)} for w in weights]
             weight_spec = {"dtype": "BF16", "shape": [sum(widths), t.shape[2]], "parts": parts}
             bias_spec = {"dtype": "BF16", "shape": [sum(widths)], "zero": True}
+            if is_f32:
+                bias_spec = {"dtype": "BF16", "shape": [sum(widths)], "parts": [
+                    {"namespace": b.attribute("namespace"), "name": b.attribute("name"),
+                     "shape": list(b.outputs[0].type.shape)} for b in biases]}
             names = [digest(weight_spec), digest(bias_spec)]
             for name, spec in zip(names, (weight_spec, bias_spec)):
                 constants[name] = spec
@@ -116,11 +138,17 @@ def fuse_projections(program, *, qkv=True, ffn=False, prefill_qkv=False, prefill
             if any(v in types for v in ids):
                 raise ValidationError("projection fusion generated SSA ID collision")
             merged_type = replace(t, shape=(1, t.shape[1], sum(widths)))
-            merged = [Op("constant_ref", (), (Value(ids[0], replace(t, shape=tuple(weight_spec['shape']))),),
+            constant_type = replace(t, dtype=DType.BF16)
+            merged = [Op("constant_ref", (), (Value(ids[0], replace(constant_type, shape=tuple(weight_spec['shape']))),),
                          attributes(namespace=NAMESPACE, name=names[0])),
-                      Op("constant_ref", (), (Value(ids[1], replace(t, shape=tuple(bias_spec['shape']))),),
-                         attributes(namespace=NAMESPACE, name=names[1])),
-                      Op("linear", (input_id, ids[0], ids[1]), (Value(ids[2], merged_type),))]
+                      Op("constant_ref", (), (Value(ids[1], replace(constant_type, shape=tuple(bias_spec['shape']))),),
+                         attributes(namespace=NAMESPACE, name=names[1]))]
+            linear_inputs = ids[:2]
+            if is_f32:
+                linear_inputs = [name + '.f32' for name in ids[:2]]
+                for raw, widened, shape in zip(ids, linear_inputs, (weight_spec['shape'], bias_spec['shape'])):
+                    merged.append(Op('cast', (raw,), (Value(widened, replace(t, shape=tuple(shape))),), attributes(dtype='f32')))
+            merged.append(Op("linear", (input_id, *linear_inputs), (Value(ids[2], merged_type),)))
             start = 0
             for op, width in zip(projections, widths):
                 merged.append(Op("slice", (ids[2],), op.outputs, attributes(axis=2, start=start, stop=start + width)))
@@ -142,6 +170,8 @@ def fuse_projections(program, *, qkv=True, ffn=False, prefill_qkv=False, prefill
         policy = f'shared-input-bf16.qkv-rows2048.ffn{int(ffn)}.v3'
     if prefill_kv:
         policy = f'shared-input-bf16.prefill-narrow-pair.qkv{int(qkv)}.ffn{int(ffn)}.v4'
+    if f32_qkv:
+        policy += '.f32-widened-qkv.v1'
     return FusionResult(optimized, constants, tuple(receipts), policy)
 
 

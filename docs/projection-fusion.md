@@ -96,6 +96,35 @@ added 18 split commands; CUDA Graph nodes decreased by 18, not the command
 count. Short AB/BA timing did not establish a benefit. This form therefore
 remains opt-in and is not a replacement performance baseline.
 
+## Widened-parameter F32 projection candidate
+
+`--fuse-f32-projections` enables three shared-input F32 projections at
+`1 <= M <= 2048`. It requires each weight and bias to be a source BF16
+constant explicitly widened to F32 by the original IR. Unlike the BF16 form,
+nonzero biases are retained and concatenated in projection order. Packed
+BF16 constants are widened through the existing offline constant-cast pass;
+F32 inputs, GEMM compute policy, output types and intermediate rounding
+boundaries are not narrowed. Direct F32 parameter sources are outside this
+initial form. The same flag must be used for algorithm selection and compile.
+
+The distinct `AIPSF1` 128-byte payload represents three F32 outputs with
+positive widths divisible by eight (total at most 65536). The native adapter
+validates buffers at four bytes per value and translates widths into the
+existing copy entry's 16-bit address units. That entry copies `uint4` without
+floating-point arithmetic, so this is bit-preserving layout conversion, not
+BF16 computation. No new CUBIN is needed; old runtimes reject the new magic.
+Full-model numerical and Graph timing validation is still required: widening
+the projection can change the selected GEMM's accumulation order.
+
+The initial full-profile SM120 test rejected the heuristic-first configuration
+on the original action gate. A separately AlgoChecked configuration preserving
+the original projection's complete split-K/tile/stages configuration produced
+bit-identical actions for original and changed-mask inputs, with repeat,
+restore and poisoned outputs verified and zero fallback. Two alternating
+Graph-timed pairs showed about 2.95% model latency reduction; this is a short
+unlocked-clock observation, not a tail-latency guarantee. The flag remains
+explicit because shape fusion alone does not select that validated algorithm.
+
 Lightweight tests are in `tests/test_projection_fusion.py` and
 `tests/projection_split_test.cc`. Enable `AGINFER_BUILD_CUDA_TESTS` for the
 optional real-GPU split test. Checkpoints, real-model fixtures, AIMs and model

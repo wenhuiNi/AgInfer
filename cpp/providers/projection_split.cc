@@ -34,7 +34,7 @@ Status PrepareProjectionSplit(std::span<const std::uint8_t> payload, std::span<c
       || !module.driver || !module.module || b.size() != (p.rope_pack ? 7 : p.pair ? 3 : 4)) return bad();
   std::array<std::uint64_t, 7> bytes{};
   if (p.rope_pack) bytes = {256000, 200, 495616, 495616, 204800, 521216, 521216};
-  else for (int i = 0; i < 3; ++i) { bytes[i + 1] = std::uint64_t(p.rows) * p.widths[i] * 2; bytes[0] += bytes[i + 1]; }
+  else for (int i = 0; i < 3; ++i) { bytes[i + 1] = std::uint64_t(p.rows) * p.widths[i] * (p.f32 ? 4 : 2); bytes[0] += bytes[i + 1]; }
   const int count = p.rope_pack ? 7 : p.pair ? 3 : 4;
   const int reads = p.rope_pack ? 4 : 1;
   for (int i = 0; i < count; ++i) {
@@ -53,6 +53,9 @@ Status PrepareProjectionSplit(std::span<const std::uint8_t> payload, std::span<c
   if (!function.ok()) return function.status();
   auto command = std::make_unique<ProjectionSplit>();
   command->driver = module.driver; command->function = function.value(); command->p = p;
+  // The kernel copies uint4 bit patterns; widths are expressed in 16-bit
+  // units at its ABI. Doubling F32 widths changes addressing, not arithmetic.
+  if (p.f32) for (auto& width : command->p.widths) width *= 2;
   for (int i = 0; i < count; ++i) command->pointers[i] = b[i].data;
   // 225 rotary blocks, 242 prefix-copy blocks, 7 suffix-value blocks.
   command->grid = {p.rope_pack ? 474U : static_cast<std::uint32_t>((bytes[0] / 16 + 255) / 256), 1, 1};

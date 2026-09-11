@@ -45,6 +45,10 @@ int main(int argc, char** argv) { try {
   Check(p.pair && !p.rope_pack && p.widths[2]==0);
   std::memcpy(pair_payload.data(), "AIPSP1\0", 8);
   Check(!ParseProjectionSplitPayload(pair_payload.data(), pair_payload.size(), &p).ok());
+  auto f32_payload = payload;
+  std::memcpy(f32_payload.data(), "AIPSF1\0", 8);
+  Check(ParseProjectionSplitPayload(f32_payload.data(), f32_payload.size(), &p).ok());
+  Check(p.f32 && !p.pair && !p.rope_pack);
 #ifdef TEST_CUDA
   Check(argc == 3);
   auto cubin = Read(argv[2]);
@@ -55,20 +59,22 @@ int main(int argc, char** argv) { try {
   for (unsigned i=0;i<8;++i) payload[32+i] = (size >> (8*i)) & 255;
   std::copy(sha.begin(), sha.end(), payload.begin()+40);
   CommandModule module{120,size,sha,&driver,loaded.value()};
-  for (bool pair : {false, true}) {
-  std::memcpy(payload.data(), pair ? "AIPSP2\0" : "AIPSP1\0", 8);
-  const std::array<unsigned,3> widths = pair ? std::array<unsigned,3>{256,256,0} : std::array<unsigned,3>{2048,256,256};
-  const unsigned total = widths[0]+widths[1]+widths[2];
+  for (unsigned mode : {0U, 1U, 2U}) {
+  const bool pair = mode == 1, f32 = mode == 2;
+  const unsigned units = f32 ? 2 : 1;
+  std::memcpy(payload.data(), f32 ? "AIPSF1\0" : pair ? "AIPSP2\0" : "AIPSP1\0", 8);
+  const std::array<unsigned,3> widths = f32 ? std::array<unsigned,3>{1152,1152,1152} : pair ? std::array<unsigned,3>{256,256,0} : std::array<unsigned,3>{2048,256,256};
+  const unsigned total = (widths[0]+widths[1]+widths[2])*units;
   for (unsigned j=0;j<3;++j) for(unsigned i=0;i<4;++i) payload[20+4*j+i]=(widths[j]>>(8*i))&255;
   for (unsigned rows : {50U, 129U, 968U, 2048U}) {
   for (unsigned i=0;i<4;++i) payload[16+i]=(rows>>(8*i))&255;
   Check(ParseProjectionSplitPayload(payload.data(), payload.size(), &p).ok());
-  Check(p.pair == pair);
+  Check(p.pair == pair && p.f32 == f32);
   std::vector<CommandBuffer> b(pair ? 3 : 4);
   std::vector<std::uint16_t> input(rows*total);
   for (std::size_t i=0;i<input.size();++i) input[i] = (i*7919) & 65535;
   for (unsigned i=0;i<b.size();++i) {
-    b[i].bytes = (i==0 ? input.size() : std::size_t(rows)*p.widths[i-1])*2;
+    b[i].bytes = (i==0 ? input.size() : std::size_t(rows)*p.widths[i-1]*units)*2;
     Check(cudaMalloc(&b[i].data,b[i].bytes)==cudaSuccess);
     b[i].access = i==0 ? CommandOperandAccess::kRead : CommandOperandAccess::kWrite;
   }
@@ -82,9 +88,9 @@ int main(int argc, char** argv) { try {
     for(unsigned j=1;j<b.size();++j) {
       std::vector<std::uint16_t> output(b[j].bytes/2);
       Check(cudaMemcpy(output.data(),b[j].data,b[j].bytes,cudaMemcpyDeviceToHost)==cudaSuccess);
-      for(unsigned row=0;row<rows;++row) for(unsigned col=0;col<p.widths[j-1];++col)
-        Check(output[row*p.widths[j-1]+col]==input[row*total+start+col]);
-      start+=p.widths[j-1];
+      for(unsigned row=0;row<rows;++row) for(unsigned col=0;col<p.widths[j-1]*units;++col)
+        Check(output[row*p.widths[j-1]*units+col]==input[row*total+start+col]);
+      start+=p.widths[j-1]*units;
     }
   };
   check();
