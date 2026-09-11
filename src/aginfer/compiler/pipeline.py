@@ -46,7 +46,7 @@ def validate_kernel_record(record, cubin):
 def compile_source(source_path, *, output, cubin_path, kernel_record_path, algorithms_path,
                    frontend="pi05", scratch=None, selection_report_path=None, fuse_projections=False, resident_kv=False,
                    constant_evaluator=None, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False,
-                   bf16_large_linears=False):
+                   bf16_large_linears=False, fp8_recipe_path=None, fp8_library_path=None):
     if frontend != "pi05":
         raise ValidationError("no delivered source frontend for this request")
     output = Path(output)
@@ -79,6 +79,21 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
     if bf16_large_linears:
         from .linear_precision import bf16_large_linears as transform_precision
         program, precision = transform_precision(program)
+    fp8 = None
+    if fp8_recipe_path is not None:
+        from .fp8_precision import apply_fp8_recipe
+        if fp8_library_path is None or selection_report_path is not None:
+            raise ValidationError('FP8 candidate requires its static library; regenerate precision-specific selection receipts')
+        library = Path(fp8_library_path)
+        with library.open('rb') as handle:
+            if handle.read(8) != b'!<arch>\n':
+                raise ValidationError('FP8 provider requires a built static archive')
+        library_identity = file_identity(library)
+        program, constants, fp8 = apply_fp8_recipe(program, constants, read_json(fp8_recipe_path))
+        fp8['static_library'] = library_identity
+        fp8['runtime_identity_enforced'] = False
+    elif fp8_library_path is not None:
+        raise ValidationError('FP8 library without an explicit precision recipe')
     selection_report = None
     if selection_report_path is not None:
         from .selection import validate_selection_report
@@ -115,6 +130,8 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
         after = {asset.path: file_identity(source.assets.root / asset.path) for asset in source.manifest.assets}
         if after != source_files:
             raise ValidationError("checkpoint changed during compilation")
+        if fp8 is not None and file_identity(library) != library_identity:
+            raise ValidationError('FP8 provider library changed during compilation')
         cap_records = {cap.digest: cap.to_dict() for cap in capabilities}
         build = {"schema": "aginfer.candidate-build.v1", "frontend": Pi05SourceFrontend.frontend_id,
             "compiler": compiler_identity(), "python": platform.python_version(),
@@ -139,7 +156,9 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
             build["constant_casts"] = cast_report
         if precision is not None:
             build["linear_precision"] = precision
-        if fusion is not None or resident is not None or precision is not None:
+        if fp8 is not None:
+            build['fp8_precision'] = fp8
+        if fusion is not None or resident is not None or precision is not None or fp8 is not None:
             build["source_program_sha256"] = hashlib.sha256(dump_program(imported.program).encode()).hexdigest()
         if selection_report is not None:
             build["algorithm_selection"] = selection_report

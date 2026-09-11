@@ -119,6 +119,10 @@ def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, 
             "rope": call(p.lower_rope_commands, rope),
             "patch": call(p.lower_patch_projection_commands, patch),
         }
+        from ..providers.fp8 import lower_fp8
+        fp8 = lower_fp8(schedule, target_arch=arch)
+        if fp8.commands:
+            lowered['fp8'] = fp8
         for name, problem, payload_type, fn in specs:
             if resident and name in {"kv_pack", "kv_store"}:
                 continue

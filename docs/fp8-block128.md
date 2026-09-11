@@ -48,7 +48,7 @@ and zero GEMM workspace. These are component gates, not model E2E or speedups.
 
 ## Remaining integration gates
 
-Next: checkpoint quantization and model compiler selection/build receipts;
+Next: held-out region selection and runtime enforcement of static-provider identity;
 per-region real-input sensitivity; original action accuracy gates,
 changed-input/restore and held-out controls; one short alternating paired
 E2E timing. Keep the full three-image/968-token/ten-step input profile. Do not
@@ -64,7 +64,9 @@ BF16 output; producers read BF16 and write E4M3 bytes plus FP32 scales.
 No model name participates in dispatch. The provider is statically linked
 from the pinned CUTLASS component, not loaded from the AIM's AOT kernel module.
 A build without `AGINFER_ENABLE_EXPERIMENTAL_FP8` refuses provider 6 cleanly.
-This ABI does not yet supply the model compiler's FP8 selection/build receipt.
+The experimental compiler records explicit FP8 site selection and the static
+archive identity. Runtime enforcement of that archive identity is still pending;
+the record is provenance, not a binary attestation or numerical certification.
 
 `aginfer.providers.fp8.lower_fp8(schedule, target_arch=...)` lowers explicit
 FP8 operations to validated placements/capabilities. It does not insert
@@ -75,6 +77,35 @@ weights, not runtime input ports. The resident-weight GPU fixture exercises
 one BF16 input, one BF16 output, two graph nodes, changed/restored inputs,
 poisoned output and zero fallback. Its synthetic exact dot product verifies
 packaging/execution only, not checkpoint quantization or model fidelity.
+
+## Explicit model candidates
+
+`compile --fp8-recipe RECIPE.json --fp8-library libaginfer_fp8.a` enables an
+explicit, experimental offline transformation. Install the `quantization`
+extra for NumPy in the build environment; deployment still has no Python
+dependency. A recipe has `schema="aginfer.fp8-linear-recipe.v1"`,
+`program_sha256` (the exact post-projection-fusion/resident/BF16-policy IR),
+and `sites=[{"function":"...", "output":"..."}]`. Missing, duplicate,
+stale, non-BF16, nonzero-bias or out-of-envelope sites fail rather than being
+silently skipped. Existing BF16 selection receipts cannot be reused as FP8
+selection receipts; fixed algorithms for the unchanged operations remain usable.
+
+The transform preserves boundary shapes, makes dynamic activation quantization
+explicit, and derives immutable E4M3FN weights and FP32 dequantization scales.
+Weight amax is per 128x128 block, with RNE/saturating conversion, scale one for
+zero blocks and a positive FP32 normal floor; nonfinite weights are refused.
+This is weight quantization, not activation calibration. It streams 128 rows
+at a time through the existing weight packer and never rewrites the checkpoint.
+The build records the recipe, derived identities, NumPy version and static
+archive digest. No precision change is enabled without the explicit recipe.
+
+First pi0.5 diagnostic selected only prefix layer 16's down projection:
+two provider-6 commands actually ran per inference, with zero fallback. One
+real-input sample passed the existing action gate (cosine 0.999996666,
+max 0.003341809, p99 0.002714813); changed-mask, restore and poisoned replay
+checks passed. Two short alternating E2E pairs measured baseline/candidate
+51.045/50.375 and 51.195/50.893 ms. This is a small, unlocked-clock diagnostic,
+not held-out fidelity, a default precision policy, or a robust speedup claim.
 
 ProgramIR uses explicit `fp8_block_quantize` / `fp8_block_gemm` operations.
 `f8_e4m3` is storage: implicit casts and ordinary arithmetic are refused,

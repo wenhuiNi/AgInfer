@@ -13,6 +13,7 @@ dependencies = []
 
 [project.optional-dependencies]
 hub = ["huggingface-hub>=0.24"]
+quantization = ["numpy>=1.26"]
 dev = ["pytest>=8"]
 
 [project.scripts]
