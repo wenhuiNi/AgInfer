@@ -263,7 +263,7 @@ def validate_selection_report(report, selection, cubin, program_sha256=None):
 def select_source_algorithms(source_path, *, cubin_path, selector_path, output, report_path, workspace_limit=WORKSPACE_LIMIT,
                              fuse_projections=False, resident_kv=False, fuse_ffn=False, benchmark_small_gemm=False,
                              grouped_softmax=False, bf16_large_linears=False, benchmark_prefill_gemm=False,
-                             benchmark_prefill_tiles=False, fuse_prefill_qkv=False):
+                             benchmark_prefill_tiles=False, fuse_prefill_qkv=False, fuse_prefill_kv=False):
     if type(grouped_softmax) is not bool:
         raise ValidationError('grouped-softmax must be boolean')
     if type(benchmark_small_gemm) is not bool:
@@ -284,9 +284,9 @@ def select_source_algorithms(source_path, *, cubin_path, selector_path, output, 
     _reject_ptx(cubin, "selection input")
     source = open_source_package(str(source_path), offline=True)
     program = Pi05SourceFrontend().import_program(source).program
-    if fuse_projections or fuse_ffn or fuse_prefill_qkv:
+    if fuse_projections or fuse_ffn or fuse_prefill_qkv or fuse_prefill_kv:
         from .projection_fusion import fuse_projections as transform
-        program = transform(program, qkv=fuse_projections or fuse_prefill_qkv, ffn=fuse_ffn, prefill_qkv=fuse_prefill_qkv).program
+        program = transform(program, qkv=fuse_projections or fuse_prefill_qkv, ffn=fuse_ffn, prefill_qkv=fuse_prefill_qkv, prefill_kv=fuse_prefill_kv).program
     if resident_kv:
         from .resident_kv import make_kv_resident
         program = make_kv_resident(program).program

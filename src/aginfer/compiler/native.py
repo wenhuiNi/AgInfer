@@ -129,20 +129,24 @@ def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, 
             lowered[name] = call(fn, binding(problem, payload_type))
         if resident:
             lowered["state_update"] = lower_state_updates(schedule, len(cubin), digest)
-        split = lower_projection_splits(schedule, len(cubin), digest)
-        if split.commands:
-            lowered["projection_split"] = split
+        split_excluded = set()
         if fuse_gelu_mul or fuse_ffn:
             fused = lower_gelu_mul(schedule, len(cubin), digest, packed=fuse_ffn)
             if fused.commands:
                 lowered["gelu_mul"] = fused
                 indices = {i for c in fused.commands for i in c.fused_execution_indices}
+                split_excluded.update(indices)
                 for name in ("activation", "pointwise"):
                     lowered[name] = replace(lowered[name], commands=tuple(
                         c for c in lowered[name].commands if c.execution_index not in indices))
                 if fuse_ffn and fuse_fp8_producers:
                     from ..providers.fp8_fusion import fuse_fp8_gelu_mul
                     fuse_fp8_gelu_mul(schedule, lowered)
+        # A packed activation consumes the partitions without materializing
+        # them; it takes precedence over the generic two-way copy form.
+        split = lower_projection_splits(schedule, len(cubin), digest, excluded=split_excluded)
+        if split.commands:
+            lowered["projection_split"] = split
         for index, ((problem, fn), payload) in enumerate(zip(attention, algorithms.attention)):
             lowered[f"attention_{index}"] = call(fn, BuildBinding((problem,), (payload,), 5))
         superseded = set().union(*(set(lowered[name].fused_execution_indices) for name in ("adaptive", "suffix", "prefix")))

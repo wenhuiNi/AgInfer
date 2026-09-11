@@ -65,6 +65,37 @@ default and is not an accepted performance baseline. Equal BF16 storage does
 not imply equal accumulation order: separate Q and K/V can use different
 split-K policies which one merged GEMM cannot retain simultaneously.
 
+## Narrow-pair prefill candidate
+
+`--fuse-prefill-kv` (selection and compile) is mutually exclusive with
+`--fuse-prefill-qkv`. For BF16 `[1,M,K]`, `129 <= M <= 2048`, it selects the
+two equal, narrower outputs from three shared-input projections. The wider
+projection remains untouched, including its independent algorithm and dead-code
+elimination. All constant-weight, positive-zero-bias and vector-width guards
+above still apply. Matching does not depend on Q/K/V names or model identity;
+equal-width QKV and two wider equal outputs are not this subgroup. Small-row
+QKV and gated-FFN transformations retain their existing separate switches.
+
+Two contiguous partitions use distinct 128-byte magic `AIPSP2`, ABI 1.0,
+with two positive widths and the third serialized width exactly zero. Operand
+access is `rww`, not `rwww`; older runtimes refuse the new form. The existing
+split CUBIN entry receives a null third pointer and zero third width: all valid
+columns fall into the first two branches, so no third pointer is accessed.
+No new CUBIN, runtime packing, allocation, search, or fallback is introduced.
+Selection must cover the new merged GEMM shape; retaining algorithm fields is
+not proof that a larger shape has the same workspace requirement or rounding.
+Account for the split and split-K reduction in full-model acceptance.
+Packed GELU/multiply (including its FP8 producer fusion) takes precedence:
+partition instructions it already covers are excluded from the generic split
+lowering, so existing FFNs are not split or executed twice.
+
+The initial full-profile SM120 narrow-pair model check preserved baseline
+actions bit-for-bit for both original and changed-mask inputs, with repeat,
+restore, poisoned outputs and zero fallback verified. It removed 18 GEMMs but
+added 18 split commands; CUDA Graph nodes decreased by 18, not the command
+count. Short AB/BA timing did not establish a benefit. This form therefore
+remains opt-in and is not a replacement performance baseline.
+
 Lightweight tests are in `tests/test_projection_fusion.py` and
 `tests/projection_split_test.cc`. Enable `AGINFER_BUILD_CUDA_TESTS` for the
 optional real-GPU split test. Checkpoints, real-model fixtures, AIMs and model

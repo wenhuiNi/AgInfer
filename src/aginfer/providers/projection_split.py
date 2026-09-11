@@ -1,4 +1,4 @@
-"""One vectorized copy kernel splits a packed BF16 projection into three tensors."""
+"""One vectorized copy kernel splits a packed BF16 projection into two or three tensors."""
 from dataclasses import dataclass
 import hashlib
 import struct
@@ -11,17 +11,18 @@ from ..schema import CudaArch
 
 PAYLOAD = struct.Struct('<8sHHII3IQ32s56s')
 MAGIC = b'AIPSP1\0\0'
+PAIR_MAGIC = b'AIPSP2\0\0'
 
 
 @dataclass(frozen=True)
 class ProjectionSplitProblem:
     target_arch: CudaArch
     rows: int
-    widths: tuple[int, int, int]
+    widths: tuple[int, ...]
 
     def __post_init__(self):
         if (self.target_arch != CudaArch.SM120 or type(self.rows) is not int or not 1 <= self.rows <= 2048
-                or not isinstance(self.widths, tuple) or len(self.widths) != 3
+                or not isinstance(self.widths, tuple) or len(self.widths) not in (2, 3)
                 or any(type(w) is not int or w <= 0 or w % 8 for w in self.widths) or sum(self.widths) > 65536):
             raise ValidationError('projection split is outside its BF16 vectorized envelope')
 
@@ -40,8 +41,10 @@ class ProjectionSplitPayload:
             raise ValidationError('invalid projection split module identity')
 
     def to_bytes(self):
-        return PAYLOAD.pack(MAGIC, 1, 0, int(self.problem.target_arch), self.problem.rows,
-                            *self.problem.widths, self.module_bytes, bytes.fromhex(self.module_sha256), bytes(56))
+        pair = len(self.problem.widths) == 2
+        widths = self.problem.widths + ((0,) if pair else ())
+        return PAYLOAD.pack(PAIR_MAGIC if pair else MAGIC, 1, 0, int(self.problem.target_arch), self.problem.rows,
+                            *widths, self.module_bytes, bytes.fromhex(self.module_sha256), bytes(56))
 
     @classmethod
     def from_bytes(cls, data):
@@ -49,7 +52,8 @@ class ProjectionSplitPayload:
             if len(data) != PAYLOAD.size:
                 raise ValueError('size')
             f = PAYLOAD.unpack(data)
-            result = cls(ProjectionSplitProblem(CudaArch(f[3]), f[4], tuple(f[5:8])), f[8], f[9].hex())
+            widths = tuple(f[5:7] if f[0] == PAIR_MAGIC else f[5:8])
+            result = cls(ProjectionSplitProblem(CudaArch(f[3]), f[4], widths), f[8], f[9].hex())
             if result.to_bytes() != bytes(data):
                 raise ValueError('noncanonical')
             return result
@@ -70,15 +74,18 @@ class SplitLowering:
     capabilities: tuple
 
 
-def lower_projection_splits(schedule, module_bytes, module_sha256):
+def lower_projection_splits(schedule, module_bytes, module_sha256, *, excluded=()):
     consumers = {}
     for op in schedule.ops:
         for v in op.inputs:
             consumers.setdefault(v, []).append(op)
     exported = {v for _, v in schedule.entry_outputs}
+    excluded = set(excluded)
     commands, capabilities = [], {}
     for value_id, group in consumers.items():
-        if value_id in exported or len(group) != 3 or any(op.opcode != 'slice' for op in group):
+        if value_id in exported or len(group) not in (2, 3) or any(op.opcode != 'slice' for op in group):
+            continue
+        if any(op.execution_index in excluded for op in group):
             continue
         source = schedule.values[value_id].type
         if (source.dtype != 'bf16' or source.device != 'cuda' or len(source.shape) != 3

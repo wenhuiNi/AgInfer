@@ -38,6 +38,12 @@ class CandidateCompilerTests(unittest.TestCase):
                 with patch(function, return_value={}) as mocked, contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(main(argv), 0)
                     self.assertIs(mocked.call_args.kwargs['fuse_prefill_qkv'], enabled)
+                argv = [x for x in argv if x != '--fuse-prefill-qkv']
+                if enabled:
+                    argv.append('--fuse-prefill-kv')
+                with patch(function, return_value={}) as mocked, contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(main(argv), 0)
+                    self.assertIs(mocked.call_args.kwargs['fuse_prefill_kv'], enabled)
 
     def binding(self):
         problem = LayerNormProblem(CudaArch.SM120)

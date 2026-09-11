@@ -26,6 +26,47 @@ def projection_program(rows=50, widths=(32, 8, 8), bias=0.0, dtype=DType.BF16, n
 
 
 class ProjectionFusionTests(unittest.TestCase):
+    def test_prefill_narrow_pair_leaves_wider_projection_independent(self):
+        for name in ('decoder', 'cross_attention'):
+            for widths in ((32, 8, 8), (8, 32, 8), (8, 8, 32)):
+                p = projection_program(rows=968, widths=widths, name=name)
+                fused = fuse_projections(p, prefill_kv=True)
+                self.assertEqual(len(fused.groups), 1)
+                self.assertEqual(fused.groups[0]['widths'], [8, 8])
+                f = fused.program.functions[0]
+                self.assertEqual(f.outputs, p.functions[0].outputs)
+                original = p.functions[0].body.ops[widths.index(32)*3+2]
+                self.assertIn(original, f.body.ops)
+                self.assertEqual(sum(op.opcode == 'linear' for op in f.body.ops), 2)
+                split = lower_projection_splits(build_execution_schedule(fused.program), 64000, '6'*64)
+                self.assertEqual(len(split.commands), 1)
+                self.assertEqual(len(split.commands[0].command.operands), 3)
+                self.assertEqual(decode_command_payload(split.commands[0].command).problem.widths, (8, 8))
+                # A dead wider output must not be introduced into packed weights.
+                p = replace(p, functions=(replace(p.functions[0], outputs=tuple(
+                    x for i, x in enumerate(p.functions[0].outputs) if widths[i] != 32)),))
+                packed = fuse_projections(p, prefill_kv=True)
+                self.assertTrue(all(s['shape'][0] == 16 for s in packed.constants.values()))
+        for widths in ((8,8,8), (16,16,8), (32,16,8)):
+            self.assertFalse(fuse_projections(projection_program(rows=968,widths=widths),prefill_kv=True).groups)
+        for kwargs in ({'rows':2049}, {'dtype':DType.F32,'rows':968}, {'bias':1.0,'rows':968}):
+            self.assertFalse(fuse_projections(projection_program(**kwargs),prefill_kv=True).groups)
+        with self.assertRaises(ValidationError):
+            fuse_projections(projection_program(),prefill_qkv=True,prefill_kv=True)
+
+    def test_two_way_split_payload_is_distinct_and_canonical(self):
+        p = ProjectionSplitPayload(ProjectionSplitProblem(CudaArch.SM120, 968, (256, 256)), 64000, '6'*64)
+        data = p.to_bytes()
+        self.assertEqual(data[:8], b'AIPSP2\0\0')
+        self.assertEqual(ProjectionSplitPayload.from_bytes(data), p)
+        for index in (0,8,10,12,18,20,24,28,32,72,127):
+            bad=bytearray(data);bad[index]^=1
+            # Rows and module bytes have valid alternate encodings; corrupt
+            # these to an explicitly unsupported value instead.
+            if index==32: bad[32:40]=bytes(8)
+            with self.subTest(index=index), self.assertRaises(FormatError):
+                ProjectionSplitPayload.from_bytes(bad)
+
     def test_opt_in_prefill_qkv_preserves_outputs_and_lowers_split(self):
         for name, widths in (('decoder', (32, 8, 8)), ('diffusion', (16, 16, 16))):
             for rows in (129, 968, 2048):
@@ -86,6 +127,9 @@ class ProjectionFusionTests(unittest.TestCase):
             command = lowered.commands[0]
             self.assertEqual(len(command.fused_execution_indices), 4)
             self.assertEqual(len(command.command.operands), 2)
+            self.assertEqual(len(lower_projection_splits(s, 64000, '6'*64).commands), 1)
+            self.assertFalse(lower_projection_splits(s, 64000, '6'*64,
+                excluded=command.fused_execution_indices).commands)
             self.assertEqual(decode_command_payload(command.command).problem.packed_width, 32)
             # Original gate, up and activated values must not escape this seam.
             for name in ('act', gate, up):

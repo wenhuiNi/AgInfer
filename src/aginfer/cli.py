@@ -62,6 +62,8 @@ def build_parser() -> argparse.ArgumentParser:
     compile_parser.add_argument("--fuse-projections", action="store_true",
         help="use the same projection fusion policy as algorithm selection")
     for subparser in (compile_parser, selection_parser):
+        subparser.add_argument("--fuse-prefill-kv", action="store_true",
+            help="candidate fusion of two narrower equal-width BF16 projections, preserving the wider projection")
         subparser.add_argument("--fuse-prefill-qkv", action="store_true",
             help="candidate shared-input BF16 QKV fusion up to 2048 rows; validate full model including split cost")
         subparser.add_argument("--bf16-large-linears", action="store_true",
@@ -115,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
                 fuse_ffn=args.fuse_ffn, fuse_residual=args.fuse_residual,
                 bf16_large_linears=args.bf16_large_linears,
                 fp8_recipe_path=args.fp8_recipe, fp8_library_path=args.fp8_library,
-                fuse_fp8_producers=args.fuse_fp8_producers, fuse_prefill_qkv=args.fuse_prefill_qkv)
+                fuse_fp8_producers=args.fuse_fp8_producers, fuse_prefill_qkv=args.fuse_prefill_qkv, fuse_prefill_kv=args.fuse_prefill_kv)
         elif args.command == "select-algorithms":
             from .compiler.selection import select_source_algorithms
             output = select_source_algorithms(args.source, cubin_path=args.cubin, selector_path=args.selector,
@@ -124,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
                 benchmark_small_gemm=args.benchmark_small_gemm, benchmark_prefill_gemm=args.benchmark_prefill_gemm,
                 grouped_softmax=args.grouped_softmax,
                 bf16_large_linears=args.bf16_large_linears,
-                benchmark_prefill_tiles=args.benchmark_prefill_tiles, fuse_prefill_qkv=args.fuse_prefill_qkv)
+                benchmark_prefill_tiles=args.benchmark_prefill_tiles, fuse_prefill_qkv=args.fuse_prefill_qkv, fuse_prefill_kv=args.fuse_prefill_kv)
         elif args.command == "verify":
             from .compiler.verify import verify_artifact
             output = verify_artifact(args.aim, require_build_record=args.require_build_record)

@@ -28,7 +28,9 @@ class FusionResult:
         return {"policy": self.policy, "static_groups": list(self.groups), "constants": self.constants}
 
 
-def fuse_projections(program, *, qkv=True, ffn=False, prefill_qkv=False):
+def fuse_projections(program, *, qkv=True, ffn=False, prefill_qkv=False, prefill_kv=False):
+    if prefill_qkv and prefill_kv:
+        raise ValidationError('prefill QKV and KV fusion policies are mutually exclusive')
     verify_program(program)
     constants, receipts, functions = {}, [], []
     for function in program.functions:
@@ -58,10 +60,18 @@ def fuse_projections(program, *, qkv=True, ffn=False, prefill_qkv=False):
         insertions, removed = {}, set()
         for input_id, group in candidates.items():
             t = types[input_id]
-            is_ffn = len(group) == 2 and ffn
-            if ((not is_ffn and not (len(group) == 3 and qkv)) or t.dtype != DType.BF16 or t.device != Device.CUDA
+            is_pair = False
+            # GQA/MQA-shaped horizontal subgroup: keep the wider projection's
+            # independent algorithm and liveness. Never identify K/V by name.
+            if prefill_kv and len(group) == 3 and t.rank == 3 and type(t.shape[1]) is int and 129 <= t.shape[1] <= 2048:
+                sizes = [op.outputs[0].type.shape[-1] for _, op in group]
+                if all(type(n) is int for n in sizes) and len(set(sizes)) == 2 and sizes.count(min(sizes)) == 2:
+                    group = [(index, op) for index, op in group if op.outputs[0].type.shape[-1] == min(sizes)]
+                    is_pair = True
+            is_ffn = len(group) == 2 and ffn and not is_pair
+            if ((not is_ffn and not is_pair and not (len(group) == 3 and qkv)) or t.dtype != DType.BF16 or t.device != Device.CUDA
                     or t.rank != 3 or t.shape[0] != 1 or type(t.shape[1]) is not int
-                    or not 1 <= t.shape[1] <= (2048 if is_ffn or prefill_qkv else 128) or type(t.shape[2]) is not int):
+                    or not 1 <= t.shape[1] <= (2048 if is_ffn or prefill_qkv or is_pair else 128) or type(t.shape[2]) is not int):
                 continue
             projections = [op for _, op in group]
             if is_ffn:
@@ -130,6 +140,8 @@ def fuse_projections(program, *, qkv=True, ffn=False, prefill_qkv=False):
     policy = (f'shared-input-bf16.qkv{int(qkv)}-ffn-rows2048.v2' if ffn else POLICY)
     if prefill_qkv:
         policy = f'shared-input-bf16.qkv-rows2048.ffn{int(ffn)}.v3'
+    if prefill_kv:
+        policy = f'shared-input-bf16.prefill-narrow-pair.qkv{int(qkv)}.ffn{int(ffn)}.v4'
     return FusionResult(optimized, constants, tuple(receipts), policy)
 
 
