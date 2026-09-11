@@ -201,17 +201,17 @@ if(BUILD_TESTING)
   target_link_libraries(fp8_payload_test PRIVATE aginfer_runtime)
   add_test(NAME fp8_payload_test COMMAND fp8_payload_test)
   if(AGINFER_ENABLE_CUDA AND AGINFER_ENABLE_EXPERIMENTAL_FP8 AND AGINFER_BUILD_CUDA_TESTS)
-    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fp8.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-bad.aim
-      COMMAND ${CMAKE_COMMAND} -E env PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fp8.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-bad.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-resident.aim
+      COMMAND ${CMAKE_COMMAND} -E env PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src:${CMAKE_CURRENT_SOURCE_DIR}
         ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/make_fp8_aim_fixture.py
-        ${AGINFER_AOT_CUBIN} ${CMAKE_CURRENT_BINARY_DIR}/fp8.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-bad.aim
-      DEPENDS aginfer_aot_kernels tests/make_fp8_aim_fixture.py src/aginfer/providers/fp8.py
+        ${AGINFER_AOT_CUBIN} ${CMAKE_CURRENT_BINARY_DIR}/fp8.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-bad.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-resident.aim
+      DEPENDS aginfer_aot_kernels tests/make_fp8_aim_fixture.py tests/helpers.py src/aginfer/providers/fp8.py
       VERBATIM)
-    add_custom_target(fp8_aim_fixture DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/fp8.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-bad.aim)
+    add_custom_target(fp8_aim_fixture DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/fp8.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-bad.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-resident.aim)
     add_executable(fp8_aim_test tests/fp8_aim_test.cc)
     target_link_libraries(fp8_aim_test PRIVATE aginfer_runtime CUDA::cudart)
     add_dependencies(fp8_aim_test fp8_aim_fixture)
-    add_test(NAME fp8_aim_test COMMAND fp8_aim_test ${CMAKE_CURRENT_BINARY_DIR}/fp8.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-bad.aim)
+    add_test(NAME fp8_aim_test COMMAND fp8_aim_test ${CMAKE_CURRENT_BINARY_DIR}/fp8.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-bad.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-resident.aim)
     add_executable(fp8_block_gemm_test tests/fp8_block_gemm_test.cu)
     target_link_libraries(fp8_block_gemm_test PRIVATE aginfer_fp8)
     set_target_properties(fp8_block_gemm_test PROPERTIES

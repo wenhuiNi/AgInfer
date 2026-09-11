@@ -48,7 +48,7 @@ and zero GEMM workspace. These are component gates, not model E2E or speedups.
 
 ## Remaining integration gates
 
-Next: offline weight/scale packing and model compiler selection/build receipts;
+Next: checkpoint quantization and model compiler selection/build receipts;
 per-region real-input sensitivity; original action accuracy gates,
 changed-input/restore and held-out controls; one short alternating paired
 E2E timing. Keep the full three-image/968-token/ten-step input profile. Do not
@@ -65,6 +65,16 @@ No model name participates in dispatch. The provider is statically linked
 from the pinned CUTLASS component, not loaded from the AIM's AOT kernel module.
 A build without `AGINFER_ENABLE_EXPERIMENTAL_FP8` refuses provider 6 cleanly.
 This ABI does not yet supply the model compiler's FP8 selection/build receipt.
+
+`aginfer.providers.fp8.lower_fp8(schedule, target_arch=...)` lowers explicit
+FP8 operations to validated placements/capabilities. It does not insert
+quantization or select a precision policy. Already-quantized `F8_E4M3`
+constant weights and FP32 block scales use the existing ConstantStore,
+streaming packed-weights writer and AIM executable plan. They are resident
+weights, not runtime input ports. The resident-weight GPU fixture exercises
+one BF16 input, one BF16 output, two graph nodes, changed/restored inputs,
+poisoned output and zero fallback. Its synthetic exact dot product verifies
+packaging/execution only, not checkpoint quantization or model fidelity.
 
 ProgramIR uses explicit `fp8_block_quantize` / `fp8_block_gemm` operations.
 `f8_e4m3` is storage: implicit casts and ordinary arithmetic are refused,

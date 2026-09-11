@@ -19,18 +19,18 @@ struct Bound {
         ai_port_info p;ai_port_info_init(&p);Ai(ai_session_get_port_info(session.get(),kind,i,&p));
         Check(p.port_id==buffers.size());
         void* ptr=nullptr;Cu(cudaMalloc(&ptr,p.byte_size));buffers.push_back(ptr);
-        if(p.port_id==1)Check(p.dtype==AI_DTYPE_F8_E4M3 && p.byte_size==128*128);
+        if(p.port_id==1 && kind==AI_PORT_INPUT)Check(p.dtype==AI_DTYPE_F8_E4M3 && p.byte_size==128*128);
         ai_tensor_view v;ai_tensor_view_init(&v);v.dtype=p.dtype;v.location=p.location;v.rank=p.rank;
         v.shape=p.shape;v.stride=p.stride;v.data=ptr;v.byte_size=p.byte_size;
         Ai(kind==AI_PORT_INPUT?session.BindInput(p.port_id,v):session.BindOutput(p.port_id,v));
       }
     }
-    Check(buffers.size()==4);
+    Check(buffers.size()==4 || buffers.size()==2);
   }
   ~Bound(){session=aginfer::Session{};for(auto p:buffers)cudaFree(p);}
 };
 int main(int argc,char**argv){try{
-  Check(argc==3);
+  Check(argc==4);
   aginfer::Runtime rt;Ai(aginfer::Runtime::Create(nullptr,&rt));
   aginfer::Model model,bad;Ai(aginfer::Model::Load(argv[1],&model));Ai(aginfer::Model::Load(argv[2],&bad));
   {
@@ -59,4 +59,19 @@ int main(int argc,char**argv){try{
   Check(info.enqueues==3 && info.commands_per_enqueue==2 && info.commands_submitted==6 && !info.fallback_count);
   Cu(cudaStreamDestroy(stream));
   std::cout<<"FP8 AIM: 2 actual graph nodes, 6 provider submissions, changed/restored/poison exact, fallback=0\n";
+  aginfer::Model resident;Ai(aginfer::Model::Load(argv[3],&resident));
+  Bound weights(rt,resident);Check(weights.buffers.size()==2);Ai(weights.session.Prepare());
+  Ai(ai_session_get_cuda_graph_info(weights.session.get(),&g));Check(g.node_count==2);
+  // No weight/scale input ports: they must come from the AIM's immutable section.
+  for(int phase=0;phase<3;++phase){
+    std::vector<std::uint16_t> x(256,phase==1?0x4000:0x3f80),out(256);
+    Cu(cudaMemcpy(weights.buffers[0],x.data(),512,cudaMemcpyHostToDevice));
+    Cu(cudaMemset(weights.buffers[1],0xff,512));
+    Ai(weights.session.Enqueue());Cu(cudaDeviceSynchronize());
+    Cu(cudaMemcpy(out.data(),weights.buffers[1],512,cudaMemcpyDeviceToHost));
+    for(auto v:out)Check(v==(phase==1?0x4380:0x4300));
+  }
+  Ai(ai_session_get_execution_info(weights.session.get(),6,&info));
+  Check(info.commands_submitted==6 && !info.fallback_count);
+  std::cout<<"AIM-resident FP8 weight/scales: 1 input + 1 output, restored exact, fallback=0\n";
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

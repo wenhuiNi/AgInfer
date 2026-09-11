@@ -1,14 +1,46 @@
 import struct
 import unittest
+import tempfile
+from pathlib import Path
 from dataclasses import replace
 from aginfer.errors import FormatError, ValidationError
 from aginfer.ir import DType, Op, Region, verify_program
 from aginfer.lowering import build_execution_schedule, build_memory_plan
-from aginfer.providers.fp8 import Fp8Payload
-from tests.make_fp8_aim_fixture import program
+from aginfer.providers.fp8 import Fp8Payload, lower_fp8
+from aginfer.aim import AimReader
+from aginfer.executable import parse_executable_plan, ExecutableValueRegion, ExecutableDType
+from aginfer.schema import CudaArch
+from tests.helpers import fake_cubin
+from tests.make_fp8_aim_fixture import program, write_resident_fixture
 
 
 class Fp8PayloadTests(unittest.TestCase):
+    def test_lowering_exact_forms_and_arch_refusal(self):
+        for m,n,k in ((1,128,128),(50,256,384),(129,128,256)):
+            schedule=build_execution_schedule(program(m,n,k))
+            lowered=lower_fp8(schedule,target_arch=CudaArch.SM120)
+            self.assertEqual(len(lowered.commands),2)
+            self.assertEqual(len(lowered.capabilities),2)
+            self.assertEqual([c.opcode for c in lowered.capabilities],
+                             ['fp8_block_quantize','fp8_block_gemm'])
+            self.assertTrue(all(c.supports_capture and c.provider_id==6 for c in lowered.capabilities))
+            with self.assertRaises(ValidationError): lower_fp8(schedule,target_arch=CudaArch.SM89)
+
+    def test_streaming_resident_fp8_weights(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);module=root/'kernel.cubin';path=root/'resident.aim'
+            module.write_bytes(fake_cubin('sm120'))
+            write_resident_fixture(module,path)
+            info=AimReader.read(path,verify_executable_plans=True)
+            variant=info.select_variant(CudaArch.SM120)
+            data=path.read_bytes()
+            plan=parse_executable_plan(data[variant.plan.offset:variant.plan.offset+variant.plan.size])
+            self.assertEqual(len(plan.ports),2)  # weights/scales are no longer input ports
+            self.assertEqual(len(plan.command_stream.commands),2)
+            resident=[v for v in plan.values if v.region==ExecutableValueRegion.WEIGHTS]
+            self.assertEqual(len(resident),2)
+            self.assertEqual({v.dtype for v in resident},{ExecutableDType.F8_E4M3,ExecutableDType.F32})
+
     def test_binary_and_all_reserved_bytes(self):
         for kind in (1,2,3):
             p=Fp8Payload(kind,50,256 if kind==1 else 0,384)

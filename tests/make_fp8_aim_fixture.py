@@ -2,12 +2,21 @@
 import hashlib
 from pathlib import Path
 import sys
-from aginfer.aim import AimWriter, Compatibility, VariantPayload
+import struct
+import tempfile
+from dataclasses import replace
+from aginfer.aim import AimWriter, Compatibility, VariantPayload, FileVariantPayload
 from aginfer.executable import compile_executable_plan
 from aginfer.ir import DType, Device, Function, Op, Program, Region, TensorType, Value, attributes
 from aginfer.lowering import (CommandOperand, CommandStream, CommandTag, OperandAccess,
     ProviderCommand, build_execution_schedule, build_memory_plan, dump_memory_plan)
 from aginfer.providers.fp8 import Fp8Payload
+from aginfer.providers.fp8 import lower_fp8
+from aginfer.lowering import assemble_command_stream, build_lowering_inventory
+from aginfer.constant_store import ConstantStore
+from aginfer.source_manifest import build_source_manifest
+from aginfer.packed_weights import pack_command_weights
+from tests.helpers import write_safetensors
 from aginfer.schema import CudaArch, Platform
 
 
@@ -45,6 +54,33 @@ def write_fixture(module_path, path, bad=False):
         variants=(VariantPayload(CudaArch.SM120,module,bytes(256),plan.data),))
 
 
+def write_resident_fixture(module_path, path):
+    """Use unmodified generic ConstantStore + streaming weight packer."""
+    p=program();f=p.functions[0];x,w,sw=f.inputs
+    constants=(Op('constant_ref',(),(w,),attributes(namespace='model',name='w')),
+               Op('constant_ref',(),(sw,),attributes(namespace='model',name='sw')))
+    p=replace(p,functions=(replace(f,inputs=(x,),body=Region(constants+f.body.ops)),))
+    schedule=build_execution_schedule(p);memory=build_memory_plan(schedule)
+    inventory=build_lowering_inventory(p)
+    lowered=lower_fp8(schedule,target_arch=CudaArch.SM120)
+    stream=assemble_command_stream(schedule,memory,lowered.commands,target_arch=CudaArch.SM120)
+    with tempfile.TemporaryDirectory() as directory:
+        root=Path(directory)
+        write_safetensors(root/'model.safetensors',{
+            'w':('F8_E4M3',[128,128],b'\x38'*(128*128)),
+            'sw':('F32',[1,1],struct.pack('<f',1.0)),})
+        store=ConstantStore(build_source_manifest(root))
+        packed=pack_command_weights(root/'packed.bin',schedule,memory,inventory,stream,constants=store)
+        plan=compile_executable_plan(schedule,memory,stream,packed.spans,weights_bytes=packed.byte_size)
+        plan_path=root/'plan.bin'
+        plan_path.write_bytes(plan.data)
+        AimWriter.write_streaming(Path(path),platform=Platform.LINUX_X86_64_GNU,
+            manifest={'kind':'synthetic-resident-fp8-command-contract'},graph={},tensors={},
+            compatibility=Compatibility(cuda_driver_min=12080),
+            variants=(FileVariantPayload(CudaArch.SM120,Path(module_path),packed.path,plan_path),))
+
+
 if __name__=='__main__':
     write_fixture(sys.argv[1],sys.argv[2])
     write_fixture(sys.argv[1],sys.argv[3],True)
+    if len(sys.argv)==5: write_resident_fixture(sys.argv[1],sys.argv[4])
