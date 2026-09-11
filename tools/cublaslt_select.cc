@@ -110,7 +110,8 @@ struct Candidate {
   int rank = 0;
 };
 #include "cublaslt_benchmark.h"
-std::string Select(const Request& r, bool benchmark, bool prefill) {
+#include "cublaslt_tiles.h"
+std::string Select(const Request& r, bool benchmark, bool prefill, bool tiles) {
   Resources ctx;
   Check(cublasLtCreate(&ctx.handle));
   const auto dtype = r.dtype == 1 ? CUDA_R_32F : CUDA_R_16BF;
@@ -146,7 +147,8 @@ std::string Select(const Request& r, bool benchmark, bool prefill) {
   int count = 0;
   Check(cublasLtMatmulAlgoGetHeuristic(ctx.handle, ctx.op, ctx.layouts[0], ctx.layouts[1],
       ctx.layouts[2], ctx.layouts[2], ctx.preference, candidates.size(), candidates.data(), &count));
-  const bool timed = benchmark && BenchmarkEligible(r, prefill);
+  const bool timed = benchmark && BenchmarkEligible(r, prefill) &&
+      (!tiles || r.layouts[0].rows*r.layouts[0].cols >= (1LL<<24));
   std::vector<Candidate> valid_candidates;
   for (int index = 0; index < count; ++index) {
     if (candidates[index].state != CUBLAS_STATUS_SUCCESS) continue;
@@ -168,24 +170,28 @@ std::string Select(const Request& r, bool benchmark, bool prefill) {
         ctx.layouts[2], ctx.layouts[2], &reconstructed, &checked) != CUBLAS_STATUS_SUCCESS ||
         checked.state != CUBLAS_STATUS_SUCCESS || checked.workspaceSize > r.workspace) continue;
     valid_candidates.push_back({reconstructed, config, checked.workspaceSize, index});
-    if (!timed || valid_candidates.size() == 4) break;
+    if (!timed || tiles || valid_candidates.size() == 4) break;
   }
   Require(!valid_candidates.empty(), "no reconstructable AlgoCheck candidate within declared envelope");
+  const auto tile_search=tiles && timed ? TileCandidates(ctx,r,valid_candidates) : "null";
   std::string receipt;
   const auto chosen = timed ? Benchmark(ctx, r, valid_candidates, receipt) : 0;
   const auto& selected = valid_candidates[chosen];
   std::ostringstream out;
   out << "{\"algorithm\":[";
   for (std::size_t i = 0; i < selected.config.size(); ++i) out << (i ? "," : "") << selected.config[i];
-  out << "],\"workspace_bytes\":" << selected.workspace << ",\"heuristic_rank\":" << selected.rank
-      << ",\"candidate_count\":" << count << ",\"algo_check\":true";
+  out << "],\"workspace_bytes\":" << selected.workspace
+      << (tiles ? ",\"selected_index\":" : ",\"heuristic_rank\":") << (tiles ? chosen : selected.rank)
+      << ",\"candidate_count\":" << (tiles ? valid_candidates.size() : count) << ",\"algo_check\":true";
+  if(tiles)out<<",\"tile_search\":"<<tile_search;
   if (benchmark) out << ",\"benchmark\":" << (timed ? receipt : "null");
   return out.str() + "}";
 }
 }  // namespace
 int main(int argc, char** argv) {
   try {
-    const bool prefill = argc == 2 && std::string(argv[1]) == "--benchmark-prefill-gemm";
+    const bool tiles = argc == 2 && std::string(argv[1]) == "--benchmark-prefill-tiles";
+    const bool prefill = tiles || (argc == 2 && std::string(argv[1]) == "--benchmark-prefill-gemm");
     const bool benchmark = prefill || (argc == 2 && std::string(argv[1]) == "--benchmark-small-gemm");
     const bool check_input = argc == 2 && std::string(argv[1]) == "--check-input";
     Require(argc == 1 || benchmark || check_input, "unknown option");
@@ -201,11 +207,11 @@ int main(int argc, char** argv) {
     Require(prop.major * 10 + prop.minor == 120 && cublasLtGetVersion() == 120803,
             "selector requires exact SM120 and cuBLASLt 120803");
     std::ostringstream out;
-    out << "{\"schema\":\"aginfer.lt-selection-probe.v" << (prefill ? 3 : benchmark ? 2 : 1)
+    out << "{\"schema\":\"aginfer.lt-selection-probe.v" << (tiles ? 4 : prefill ? 3 : benchmark ? 2 : 1)
         << "\",\"arch\":120,\"cublaslt_version\":120803,"
         << "\"cuda_driver_version\":" << driver << ",\"results\":[";
     for (std::size_t i = 0; i < requests.size(); ++i) {
-      try { out << (i ? "," : "") << Select(requests[i], benchmark, prefill); }
+      try { out << (i ? "," : "") << Select(requests[i], benchmark, prefill, tiles); }
       catch (const std::exception& e) { throw std::runtime_error("request " + std::to_string(i) + ": " + e.what()); }
     }
     std::cout << out.str() << "]}\n";

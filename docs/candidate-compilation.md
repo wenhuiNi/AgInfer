@@ -71,6 +71,30 @@ probe; v1 heuristic and v2 small-row reports retain their original semantics.
 The mode belongs to offline selection only; `compile` consumes its fixed
 algorithm file and validated selection report without another tuning flag.
 
+`--benchmark-prefill-tiles` is a third, mutually exclusive offline mode.
+It uses the prefill envelope above and additionally requires at least 2^24
+weight elements, keeping the search on large GEMMs. It retains the first
+reconstructable heuristic as baseline, queries its supported tile/stage IDs,
+and tries at most nine combinations: tiles 128x128, 128x64, 64x128 with
+stages 32x2, 32x6, 64x3. Each tile contributes at most one AlgoCheck-approved
+alternative. Other fields (including split-K and reduction) stay fixed;
+unsupported combinations and over-budget workspace are skipped. The same
+bit-exact synthetic/Graph checks and all-round-win plus >2% median rule apply.
+
+The v4 probe distinguishes `selected_index` from the original heuristic rank.
+Its `tile_search` records queried capability IDs, all exact configurations
+and workspace sizes; the compiler verifies these against timing indices and
+the selected payload. v1/v2/v3 report semantics remain unchanged. No search
+or capability query is added to runtime, and no BF16/FP32 compute mode changes.
+
+A short pi0.5 trial changed only the merged prefix gate/up GEMM from tile
+256x128/stages32x3 to 128x128/stages32x6; down GEMM stayed unchanged.
+The full model retained 4398 Graph nodes and bit-identical original/changed-mask/
+restored outputs, including the original action accuracy gate and zero fallback.
+Two alternating baseline/candidate pairs were 51.623/51.136 and 50.947/50.592 ms
+(mean reduction 0.422 ms, about 0.82%). This is limited unlocked-clock evidence,
+not P50/P95, a held-out task-quality result, or a universal optimal tile.
+
 One SM120/cuBLASLt 120803 prefill probe on the fixed PI0.5 inventory tested
 four shapes and ten reconstructable candidates. Two alternatives failed the
 synthetic bit-exact filter; the others did not satisfy the conservative

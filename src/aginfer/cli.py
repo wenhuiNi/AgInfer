@@ -72,6 +72,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="offline synthetic Graph timing of up to four small-row BF16 tactics; requires model E2E validation")
     selection_parser.add_argument("--benchmark-prefill-gemm", action="store_true",
         help="offline synthetic Graph timing of up to four 129..2048-row BF16 tactics; requires model E2E validation")
+    selection_parser.add_argument("--benchmark-prefill-tiles", action="store_true",
+        help="offline capability-checked BF16 tile/stage search, at most three new candidates; requires model validation")
     selection_parser.add_argument("--grouped-softmax", action="store_true",
         help="select four-warp small-row BF16 softmax; prefix, vision and QK/PV algorithms unchanged")
 
@@ -119,7 +121,8 @@ def main(argv: list[str] | None = None) -> int:
                 fuse_projections=args.fuse_projections, resident_kv=args.resident_kv, fuse_ffn=args.fuse_ffn,
                 benchmark_small_gemm=args.benchmark_small_gemm, benchmark_prefill_gemm=args.benchmark_prefill_gemm,
                 grouped_softmax=args.grouped_softmax,
-                bf16_large_linears=args.bf16_large_linears)
+                bf16_large_linears=args.bf16_large_linears,
+                benchmark_prefill_tiles=args.benchmark_prefill_tiles)
         elif args.command == "verify":
             from .compiler.verify import verify_artifact
             output = verify_artifact(args.aim, require_build_record=args.require_build_record)

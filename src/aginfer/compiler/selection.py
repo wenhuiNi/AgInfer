@@ -25,6 +25,7 @@ from ..source_package import open_source_package
 POLICY = "heuristic-first-reconstructable.v1"
 BENCHMARK_POLICY = "synthetic-bf16-small-gemm-graph.v1"
 PREFILL_BENCHMARK_POLICY = "synthetic-bf16-prefill-gemm-graph.v1"
+TILE_BENCHMARK_POLICY = "synthetic-bf16-prefill-tiles-graph.v1"
 WORKSPACE_LIMIT = 4 * 1024 * 1024
 
 
@@ -114,12 +115,60 @@ def validate_benchmark(item, request, *, prefill=False):
         raise ValidationError('selected tactic differs from conservative timing policy')
 
 
-def checked_results(probe, requests, *, benchmark=False, prefill=False):
+def tile_benchmark_eligible(request):
+    return benchmark_eligible(request,prefill=True) and request['layouts'][0][0]*request['layouts'][0][1]>=2**24
+
+
+def normalize_tile_result(item, request):
+    """Validate v4 provenance, then reuse the conservative timing judge."""
+    fields={'algorithm','workspace_bytes','selected_index','candidate_count','algo_check','benchmark','tile_search'}
+    if not isinstance(item,dict) or set(item)!=fields:
+        raise ValidationError('invalid tile search result')
+    meta=item['tile_search']; count=item['candidate_count']; chosen=item['selected_index']
+    if type(count) is not int or not 1<=count<=4 or type(chosen) is not int or not 0<=chosen<count:
+        raise ValidationError('invalid tile candidate count/index')
+    if tile_benchmark_eligible(request):
+        if (not isinstance(meta,dict) or set(meta)!={'baseline_heuristic_rank','tile_ids','stage_ids','algorithms','workspaces'}
+                or type(meta['baseline_heuristic_rank']) is not int or not 0<=meta['baseline_heuristic_rank']<32):
+            raise ValidationError('missing tile capability provenance')
+        for key in ('tile_ids','stage_ids'):
+            if (not isinstance(meta[key],list) or not 1<=len(meta[key])<=1024
+                    or any(type(x) is not int or not 0<=x<2**31 for x in meta[key])):
+                raise ValidationError('invalid tile capability IDs')
+        configs,workspaces=meta['algorithms'],meta['workspaces']
+        if (not isinstance(configs,list) or len(configs)!=count or not isinstance(workspaces,list) or len(workspaces)!=count
+                or any(not isinstance(c,list) or len(c)!=9 or any(type(x) is not int for x in c) for c in configs)
+                or any(type(x) is not int or not 0<=x<=request['workspace_limit'] for x in workspaces)):
+            raise ValidationError('invalid tile candidate configurations')
+        if len({tuple(c) for c in configs})!=count:
+            raise ValidationError('duplicate tile candidate')
+        for c in configs:
+            CublasLtAlgorithm(*c)
+        for c in configs[1:]:
+            if (any(c[i]!=configs[0][i] for i in (0,2,3,4,5,7,8))
+                    or c[1] not in meta['tile_ids'] or c[6] not in meta['stage_ids']
+                    or c[1] not in (20,18,17) or c[6] not in (8,12,15)):
+                raise ValidationError('tile search changed an undeclared algorithm field')
+        if item['algorithm']!=configs[chosen] or item['workspace_bytes']!=workspaces[chosen]:
+            raise ValidationError('selected tile differs from timed configuration')
+        bench=item['benchmark']
+        if (not isinstance(bench,dict) or not isinstance(bench.get('candidates'),list)
+                or len(bench['candidates'])!=count
+                or [c.get('rank') if isinstance(c,dict) else None for c in bench['candidates']]!=list(range(count))):
+            raise ValidationError('tile timing does not cover exact candidate indices')
+    elif meta is not None or count!=1 or chosen!=0:
+        raise ValidationError('tile search outside its prefill envelope')
+    return {**{k:v for k,v in item.items() if k not in ('selected_index','tile_search')},'heuristic_rank':chosen}
+
+
+def checked_results(probe, requests, *, benchmark=False, prefill=False, tiles=False):
+    if tiles:
+        prefill=True
     if prefill:
         benchmark = True
     fields = {"schema", "arch", "cublaslt_version", "cuda_driver_version", "results"}
     if (not isinstance(probe, dict) or set(probe) != fields
-            or probe["schema"] != f"aginfer.lt-selection-probe.v{3 if prefill else 2 if benchmark else 1}"
+            or probe["schema"] != f"aginfer.lt-selection-probe.v{4 if tiles else 3 if prefill else 2 if benchmark else 1}"
             or type(probe["arch"]) is not int or probe["arch"] != 120
             or type(probe["cublaslt_version"]) is not int or probe["cublaslt_version"] != 120803
             or type(probe["cuda_driver_version"]) is not int or probe["cuda_driver_version"] <= 0
@@ -127,6 +176,8 @@ def checked_results(probe, requests, *, benchmark=False, prefill=False):
         raise ValidationError("selection helper returned incompatible target/version/count")
     result = []
     for r, item in zip(requests, probe["results"]):
+        if tiles:
+            item=normalize_tile_result(item,r)
         fields = {"algorithm", "workspace_bytes", "heuristic_rank", "candidate_count", "algo_check"}
         if benchmark:
             fields.add('benchmark')
@@ -139,7 +190,11 @@ def checked_results(probe, requests, *, benchmark=False, prefill=False):
                 or not 0 <= item["heuristic_rank"] < item["candidate_count"] <= 32):
             raise ValidationError("selection helper returned an invalid AlgoCheck result")
         if benchmark:
-            validate_benchmark(item, r, prefill=prefill)
+            if tiles and not tile_benchmark_eligible(r):
+                if item['benchmark'] is not None:
+                    raise ValidationError('tile timing outside its large-weight envelope')
+            else:
+                validate_benchmark(item, r, prefill=prefill)
         result.append((CublasLtAlgorithm(*item["algorithm"]), item["workspace_bytes"]))
     return result
 
@@ -156,7 +211,7 @@ def validate_selection_report(report, selection, cubin, program_sha256=None):
     fields = {"schema", "policy", "compiler", "selector", "module", "program_sha256", "inventory_sha256",
         "requests", "probe", "fixed_algorithms", "selection_sha256", "numerical_validation", "capture_validation", "timing", "report_sha256"}
     if (not isinstance(report, dict) or set(report) != fields
-            or report["schema"] != "aginfer.offline-selection.v1" or report["policy"] not in (POLICY, BENCHMARK_POLICY, PREFILL_BENCHMARK_POLICY)
+            or report["schema"] != "aginfer.offline-selection.v1" or report["policy"] not in (POLICY, BENCHMARK_POLICY, PREFILL_BENCHMARK_POLICY, TILE_BENCHMARK_POLICY)
             or report["report_sha256"] != digest({k: v for k, v in report.items() if k != "report_sha256"})
             or report["fixed_algorithms"] != selection or report["selection_sha256"] != digest(selection)
             or report["module"] != {"bytes": len(cubin), "sha256": hashlib.sha256(cubin).hexdigest()}
@@ -190,7 +245,8 @@ def validate_selection_report(report, selection, cubin, program_sha256=None):
     if canonical(report["requests"]) != canonical(expected):
         raise ValidationError("selection descriptors differ from fixed payloads")
     results = checked_results(report["probe"], expected, benchmark=report['policy'] == BENCHMARK_POLICY,
-                              prefill=report['policy'] == PREFILL_BENCHMARK_POLICY)
+                              prefill=report['policy'] == PREFILL_BENCHMARK_POLICY,
+                              tiles=report['policy'] == TILE_BENCHMARK_POLICY)
     index = 0
     for p in algorithms.linear + (algorithms.patch,):
         if (p.algorithm, p.workspace_bytes) != results[index]:
@@ -206,14 +262,16 @@ def validate_selection_report(report, selection, cubin, program_sha256=None):
 
 def select_source_algorithms(source_path, *, cubin_path, selector_path, output, report_path, workspace_limit=WORKSPACE_LIMIT,
                              fuse_projections=False, resident_kv=False, fuse_ffn=False, benchmark_small_gemm=False,
-                             grouped_softmax=False, bf16_large_linears=False, benchmark_prefill_gemm=False):
+                             grouped_softmax=False, bf16_large_linears=False, benchmark_prefill_gemm=False,
+                             benchmark_prefill_tiles=False):
     if type(grouped_softmax) is not bool:
         raise ValidationError('grouped-softmax must be boolean')
     if type(benchmark_small_gemm) is not bool:
         raise ValidationError('benchmark-small-gemm must be boolean')
-    if type(benchmark_prefill_gemm) is not bool or (benchmark_prefill_gemm and benchmark_small_gemm):
+    if (type(benchmark_prefill_gemm) is not bool or type(benchmark_prefill_tiles) is not bool
+            or sum((benchmark_prefill_gemm,benchmark_small_gemm,benchmark_prefill_tiles))>1):
         raise ValidationError('choose at most one boolean GEMM benchmark mode')
-    policy = PREFILL_BENCHMARK_POLICY if benchmark_prefill_gemm else BENCHMARK_POLICY if benchmark_small_gemm else POLICY
+    policy = TILE_BENCHMARK_POLICY if benchmark_prefill_tiles else PREFILL_BENCHMARK_POLICY if benchmark_prefill_gemm else BENCHMARK_POLICY if benchmark_small_gemm else POLICY
     validate_workspace_limit(workspace_limit)
     output, report_path = Path(output), Path(report_path)
     if output.resolve() == report_path.resolve() or any(x.exists() or not x.parent.is_dir() for x in (output, report_path)):
@@ -259,7 +317,7 @@ def select_source_algorithms(source_path, *, cubin_path, selector_path, output, 
     selector_path = Path(selector_path).resolve()
     selector_identity = file_identity(selector_path)
     try:
-        flag = ["--benchmark-prefill-gemm"] if benchmark_prefill_gemm else ["--benchmark-small-gemm"] if benchmark_small_gemm else []
+        flag = ["--benchmark-prefill-tiles"] if benchmark_prefill_tiles else ["--benchmark-prefill-gemm"] if benchmark_prefill_gemm else ["--benchmark-small-gemm"] if benchmark_small_gemm else []
         run = subprocess.run([str(selector_path)] + flag, input=encode_requests(requests),
             capture_output=True, text=True, timeout=120, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -272,7 +330,7 @@ def select_source_algorithms(source_path, *, cubin_path, selector_path, output, 
         probe = json.loads(run.stdout)
     except ValueError as exc:
         raise ValidationError("selection helper returned invalid JSON") from exc
-    results = checked_results(probe, requests, benchmark=benchmark_small_gemm, prefill=benchmark_prefill_gemm)
+    results = checked_results(probe, requests, benchmark=benchmark_small_gemm, prefill=benchmark_prefill_gemm, tiles=benchmark_prefill_tiles)
     linear = [CublasLtLinearPayload(p, 120803, result[0], result[1], 256, 256, 256, 256, 256, compute)
         for p, compute, result in zip(all_linear, computes, results)]
     offset = len(all_linear)
