@@ -61,7 +61,9 @@ class FixedAlgorithms:
         return cls(linear, patch, tuple(sorted(attention, key=lambda x: x.variant)))
 
 
-def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, include_placements=False, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False, fuse_fp8_producers=False, interleave_shared_calls=False):
+def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, include_placements=False, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False, fuse_fp8_producers=False, interleave_shared_calls=False, packed_linears=()):
+    if interleave_shared_calls and packed_linears:
+        raise ValidationError('choose either shared-call interleaving or packed linears for an isolated candidate')
     arch = CudaArch.SM120
     digest = hashlib.sha256(cubin).hexdigest()
     if any(x.module_bytes != len(cubin) or x.module_sha256 != digest for x in algorithms.attention):
@@ -180,12 +182,17 @@ def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, 
     lowered, placements = lower(memory)
     from .dead_commands import eliminate_dead_commands
     memory, placements = eliminate_dead_commands(schedule, memory, placements)
+    packed_caps = ()
+    if packed_linears:
+        from .packed_linears import pack_shared_linears
+        placements, packed_caps = pack_shared_linears(schedule, placements, packed_linears)
     if interleave_shared_calls:
         from .call_interleave import interleave_shared_calls as interleave
         placements = interleave(schedule, placements)
     memory = replan_memory_for_commands(schedule, memory, placements)
     commands = assemble_command_stream(schedule, memory, placements, target_arch=arch)
     capabilities = {cap.digest: cap for result in lowered.values() for cap in result.capabilities}
+    capabilities.update((cap.digest,cap) for cap in packed_caps)
     used = {cmd.capability_digest for cmd in commands.commands}
     for cmd in commands.commands:
         cap = capabilities[cmd.capability_digest]

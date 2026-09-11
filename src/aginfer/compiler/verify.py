@@ -17,6 +17,7 @@ from ..providers.rounded_mul_add import RoundedMulAddPayload
 from ..providers.compact_gate import CompactGatePayload
 from ..providers.state_update import StateUpdatePayload
 from ..providers.fp8 import Fp8Payload
+from ..providers.packed_linear import PackedLinearPayload
 from ..schema import CudaArch
 
 
@@ -29,7 +30,7 @@ def _payload_arch(payload):
 
 def decode_command_payload(command):
     kinds = {
-        1: (p.CublasLtLinearPayload,),
+        1: (p.CublasLtLinearPayload, PackedLinearPayload),
         2: (p.CudaKernelPayload, p.LayerNormPayload, p.RmsNormPayload, p.RopePayload,
             p.AdaptiveRmsNormPayload, p.KvPackPayload, p.PrefixKvStorePayload,
             p.PrefixInputPayload, p.SuffixMetadataPayload, p.TimeEmbeddingPayload,

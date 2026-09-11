@@ -21,6 +21,7 @@ add_library(aginfer_runtime STATIC
   cpp/adaptive_rms_norm_payload.cc
   cpp/command_stream.cc
   cpp/cublaslt_payload.cc
+  cpp/packed_linear_payload.cc
   cpp/cuda_driver.cc
   cpp/executable_plan.cc
   cpp/executable_session.cc
@@ -81,7 +82,8 @@ if(AGINFER_ENABLE_CUDA)
     cpp/providers/aot_suffix_metadata.cc
     cpp/providers/aot_time_embedding.cc
     cpp/providers/aot_vision_attention.cc
-    cpp/providers/cublaslt_linear.cc)
+    cpp/providers/cublaslt_linear.cc
+    cpp/providers/packed_linear.cc)
   target_link_libraries(aginfer_runtime PRIVATE CUDA::cublasLt CUDA::cudart)
   if(AGINFER_ENABLE_EXPERIMENTAL_FP8)
     if(NOT AGINFER_CUDA_ARCH STREQUAL "120")
@@ -288,7 +290,38 @@ if(BUILD_TESTING)
   target_link_libraries(state_update_test PRIVATE aginfer_runtime)
   add_dependencies(state_update_test state_update_fixture)
   add_test(NAME state_update_test COMMAND state_update_test ${CMAKE_CURRENT_BINARY_DIR}/state-update.bin)
+    set(AGINFER_PACKED_LINEAR_FIXTURES)
+    foreach(form f32x2 f32x3 f32x8 bf16x2)
+      list(APPEND AGINFER_PACKED_LINEAR_FIXTURES
+        ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.original.bin
+        ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.packed.bin)
+    endforeach()
+    add_custom_command(OUTPUT ${AGINFER_PACKED_LINEAR_FIXTURES}
+      COMMAND ${CMAKE_COMMAND} -E env PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src:${CMAKE_CURRENT_SOURCE_DIR}
+        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_packed_linears.py --fixtures
+        ${CMAKE_CURRENT_BINARY_DIR}/packed-linears
+      DEPENDS tests/test_packed_linears.py tests/test_call_interleave.py
+        src/aginfer/providers/packed_linear.py src/aginfer/providers/cublaslt.py
+      VERBATIM)
+    add_custom_target(packed_linear_fixture DEPENDS ${AGINFER_PACKED_LINEAR_FIXTURES})
+    add_executable(packed_linear_test tests/packed_linear_test.cc)
+    target_compile_features(packed_linear_test PRIVATE cxx_std_20)
+    target_include_directories(packed_linear_test PRIVATE cpp)
+    target_link_libraries(packed_linear_test PRIVATE aginfer_runtime)
+    add_dependencies(packed_linear_test packed_linear_fixture)
+    add_test(NAME packed_linear_test COMMAND packed_linear_test
+      ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/f32x3.original.bin ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/f32x3.packed.bin)
   if(AGINFER_ENABLE_CUDA AND AGINFER_BUILD_CUDA_TESTS AND AGINFER_CUDA_ARCH STREQUAL "120")
+    add_executable(packed_linear_cuda_test tests/packed_linear_test.cc)
+    target_compile_definitions(packed_linear_cuda_test PRIVATE TEST_CUDA=1)
+    target_compile_features(packed_linear_cuda_test PRIVATE cxx_std_20)
+    target_include_directories(packed_linear_cuda_test PRIVATE cpp)
+    target_link_libraries(packed_linear_cuda_test PRIVATE aginfer_runtime CUDA::cudart)
+    add_dependencies(packed_linear_cuda_test packed_linear_fixture)
+    foreach(form f32x2 f32x3 f32x8 bf16x2)
+      add_test(NAME packed_linear_cuda_${form} COMMAND packed_linear_cuda_test
+        ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.original.bin ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.packed.bin)
+    endforeach()
     add_executable(grouped_softmax_cuda_test tests/grouped_softmax_test.cc)
     target_compile_features(grouped_softmax_cuda_test PRIVATE cxx_std_20)
     target_include_directories(grouped_softmax_cuda_test PRIVATE cpp)

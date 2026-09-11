@@ -54,4 +54,6 @@ The mean difference was only -0.038 ms, with one pair slower: **no reliable mode
 speedup is established**. Ten total Enqueues were used, not a percentile study.
 The policy remains opt-in and does not replace the deployment baseline. No
 hardware-counter evidence of increased cache reuse or cross-model benchmark
-is claimed. True batched GEMM remains a separate, unimplemented form.
+is claimed. The separate opt-in [row-packed GEMM form](packed-linears.md)
+now has its own copy-inclusive model acceptance; it does not change these
+interleaving-only results.

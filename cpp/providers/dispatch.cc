@@ -9,6 +9,7 @@
 #include "providers/fp8_provider.h"
 #endif
 #include "providers/cublaslt_linear.h"
+#include "providers/packed_linear.h"
 #include "providers/patch_projection.h"
 #include "providers/projection_split.h"
 #include "providers/gelu_mul.h"
@@ -92,6 +93,7 @@ Status PrepareProviderCommand(const CommandRecordView& record,
 #endif
   }
   if (record.provider_id == 1 && record.tag == CommandTag::kCublasLtMatmul) {
+    if (Magic(payload, "AIBLM1\0")) return PreparePackedLinear(payload,b,workspace,module,output);
     if (!Access(b, "rrrw")) return Refused("cuBLASLt operand contract mismatch");
     CublasLtLinearPayloadView p;
     auto status = ParseCublasLtLinearPayload(payload.data(), payload.size(), &p);

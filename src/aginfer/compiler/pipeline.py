@@ -48,7 +48,7 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
                    constant_evaluator=None, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False,
                    bf16_large_linears=False, fp8_recipe_path=None, fp8_library_path=None,
                    fuse_fp8_producers=False, fuse_prefill_qkv=False, fuse_prefill_kv=False, fuse_f32_projections=False,
-                   interleave_shared_calls=False):
+                   interleave_shared_calls=False, packed_linears_path=None):
     if frontend != "pi05":
         raise ValidationError("no delivered source frontend for this request")
     if fuse_fp8_producers and (fp8_recipe_path is None or not fuse_ffn):
@@ -66,6 +66,10 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
     validate_kernel_record(kernel_record, cubin)
     selection = read_json(algorithms_path)
     algorithms = FixedAlgorithms.from_dict(selection)
+    packed_linears = ()
+    if packed_linears_path is not None:
+        from .packed_linears import read_packed_algorithms
+        packed_linears = read_packed_algorithms(read_json(packed_linears_path))
     source = open_source_package(str(source_path), offline=True)
     imported = Pi05SourceFrontend().import_program(source)
     program, constants, fusion = imported.program, source.constants, None
@@ -107,7 +111,7 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
     inventory, schedule, memory, commands, literals, capabilities, placements = lower_native_program(
         program, cubin, algorithms, include_placements=True, fuse_gelu_mul=fuse_gelu_mul,
         fuse_ffn=fuse_ffn, fuse_residual=fuse_residual, fuse_fp8_producers=fuse_fp8_producers,
-        interleave_shared_calls=interleave_shared_calls)
+        interleave_shared_calls=interleave_shared_calls, packed_linears=packed_linears)
     with tempfile.TemporaryDirectory(prefix="aginfer-compile-", dir=scratch) as temporary:
         root = Path(temporary)
         # Freeze the exact kernel bytes read above against concurrent source edits.
@@ -159,6 +163,11 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
             build['command_scheduling'] = {'policy': POLICY, 'prioritized_commands': len(prioritized),
                 'invocations': sorted({schedule.ops[p.execution_index].invocation_id for p in prioritized}),
                 'changes_arithmetic': False, 'model_validation': 'not_run'}
+        if packed_linears:
+            build['packed_linears'] = {'schema': 'aginfer.packed-linear-algorithms.v1',
+                'payloads': [p.to_bytes().hex() for p in packed_linears],
+                'groups': sum(p.command.payload.startswith(b'AIBLM1\0\0') for p in placements),
+                'model_validation': 'not_run'}
         if resident is not None:
             build["resident_kv"] = resident.report()
         if folding is not None:
