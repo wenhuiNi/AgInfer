@@ -61,7 +61,7 @@ class FixedAlgorithms:
         return cls(linear, patch, tuple(sorted(attention, key=lambda x: x.variant)))
 
 
-def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, include_placements=False, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False):
+def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, include_placements=False, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False, fuse_fp8_producers=False):
     arch = CudaArch.SM120
     digest = hashlib.sha256(cubin).hexdigest()
     if any(x.module_bytes != len(cubin) or x.module_sha256 != digest for x in algorithms.attention):
@@ -140,6 +140,9 @@ def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, 
                 for name in ("activation", "pointwise"):
                     lowered[name] = replace(lowered[name], commands=tuple(
                         c for c in lowered[name].commands if c.execution_index not in indices))
+                if fuse_ffn and fuse_fp8_producers:
+                    from ..providers.fp8_fusion import fuse_fp8_gelu_mul
+                    fuse_fp8_gelu_mul(schedule, lowered)
         for index, ((problem, fn), payload) in enumerate(zip(attention, algorithms.attention)):
             lowered[f"attention_{index}"] = call(fn, BuildBinding((problem,), (payload,), 5))
         superseded = set().union(*(set(lowered[name].fused_execution_indices) for name in ("adaptive", "suffix", "prefix")))

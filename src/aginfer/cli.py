@@ -38,6 +38,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="experimental digest-bound selection of BF16 linears to quantize offline; requires accuracy validation")
     compile_parser.add_argument("--fp8-library", type=Path,
         help="built static FP8 archive identity to record for this experimental candidate")
+    compile_parser.add_argument("--fuse-fp8-producers", action="store_true",
+        help="experimental packed GELU/mul to FP8 fusion; model performance acceptance still required")
     compile_parser.add_argument("--constant-evaluator", type=Path,
         help="fold eligible constant-only commands offline with the native CUDA evaluator")
     compile_parser.add_argument("--fuse-gelu-mul", action="store_true",
@@ -108,7 +110,8 @@ def main(argv: list[str] | None = None) -> int:
                 constant_evaluator=args.constant_evaluator, fuse_gelu_mul=args.fuse_gelu_mul,
                 fuse_ffn=args.fuse_ffn, fuse_residual=args.fuse_residual,
                 bf16_large_linears=args.bf16_large_linears,
-                fp8_recipe_path=args.fp8_recipe, fp8_library_path=args.fp8_library)
+                fp8_recipe_path=args.fp8_recipe, fp8_library_path=args.fp8_library,
+                fuse_fp8_producers=args.fuse_fp8_producers)
         elif args.command == "select-algorithms":
             from .compiler.selection import select_source_algorithms
             output = select_source_algorithms(args.source, cubin_path=args.cubin, selector_path=args.selector,

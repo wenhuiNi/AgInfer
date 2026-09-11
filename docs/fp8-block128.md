@@ -107,6 +107,16 @@ checks passed. Two short alternating E2E pairs measured baseline/candidate
 51.045/50.375 and 51.195/50.893 ms. This is a small, unlocked-clock diagnostic,
 not held-out fidelity, a default precision policy, or a robust speedup claim.
 
+`--fuse-fp8-producers` additionally composes the existing packed GELU/mul
+matcher with the explicit quantizer. It requires `--fuse-ffn` and an FP8
+recipe. Shared or exported intermediate views are retained; eligible private
+BF16 activation storage and its materialization kernel disappear. GELU and
+multiply still round to BF16 before quantization; this is not a new format.
+The single-down pi0.5 candidate was bit-identical to unfused FP8 execution
+including changed-mask and restore, and had 4397 versus 4398 graph nodes.
+Two alternating pairs were inconclusive (55.315/54.977, 52.942/55.322 ms).
+This compiler form remains opt-in; no model latency improvement is claimed.
+
 ProgramIR uses explicit `fp8_block_quantize` / `fp8_block_gemm` operations.
 `f8_e4m3` is storage: implicit casts and ordinary arithmetic are refused,
 preventing accidental omission of scale operands. GEMM inputs and output are

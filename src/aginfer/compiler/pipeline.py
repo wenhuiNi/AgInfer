@@ -46,9 +46,12 @@ def validate_kernel_record(record, cubin):
 def compile_source(source_path, *, output, cubin_path, kernel_record_path, algorithms_path,
                    frontend="pi05", scratch=None, selection_report_path=None, fuse_projections=False, resident_kv=False,
                    constant_evaluator=None, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False,
-                   bf16_large_linears=False, fp8_recipe_path=None, fp8_library_path=None):
+                   bf16_large_linears=False, fp8_recipe_path=None, fp8_library_path=None,
+                   fuse_fp8_producers=False):
     if frontend != "pi05":
         raise ValidationError("no delivered source frontend for this request")
+    if fuse_fp8_producers and (fp8_recipe_path is None or not fuse_ffn):
+        raise ValidationError('FP8 producer fusion requires an explicit FP8 recipe and packed FFN fusion')
     output = Path(output)
     if output.exists():
         raise ValidationError("compile output already exists; choose a new artifact path")
@@ -102,7 +105,7 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
     source_files = {asset.path: file_identity(source.assets.root / asset.path) for asset in source.manifest.assets}
     inventory, schedule, memory, commands, literals, capabilities, placements = lower_native_program(
         program, cubin, algorithms, include_placements=True, fuse_gelu_mul=fuse_gelu_mul,
-        fuse_ffn=fuse_ffn, fuse_residual=fuse_residual)
+        fuse_ffn=fuse_ffn, fuse_residual=fuse_residual, fuse_fp8_producers=fuse_fp8_producers)
     with tempfile.TemporaryDirectory(prefix="aginfer-compile-", dir=scratch) as temporary:
         root = Path(temporary)
         # Freeze the exact kernel bytes read above against concurrent source edits.
@@ -157,6 +160,7 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
         if precision is not None:
             build["linear_precision"] = precision
         if fp8 is not None:
+            fp8['fuse_packed_producers'] = bool(fuse_fp8_producers)
             build['fp8_precision'] = fp8
         if fusion is not None or resident is not None or precision is not None or fp8 is not None:
             build["source_program_sha256"] = hashlib.sha256(dump_program(imported.program).encode()).hexdigest()
