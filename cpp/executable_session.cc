@@ -17,6 +17,7 @@ ai_dtype PublicDType(ExecutableDType type) {
     case ExecutableDType::kBf16: return AI_DTYPE_BF16;
     case ExecutableDType::kInt32: return AI_DTYPE_I32;
     case ExecutableDType::kBool: return AI_DTYPE_BOOL;
+    case ExecutableDType::kFp8E4m3: return AI_DTYPE_F8_E4M3;
   }
   return 0;
 }

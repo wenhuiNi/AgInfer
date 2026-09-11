@@ -287,8 +287,10 @@ def _classify(
         "transpose",
     }:
         return LoweringKind.MEMORY, RequirementStatus.REQUIRED, None
-    if op.opcode in {"linear", "matmul"}:
+    if op.opcode in {"linear", "matmul", "fp8_block_gemm"}:
         return LoweringKind.GEMM, RequirementStatus.REQUIRED, None
+    if op.opcode == "fp8_block_quantize":
+        return LoweringKind.AOT_CUDA, RequirementStatus.REQUIRED, None
     if op.opcode == "scaled_dot_product_attention":
         return LoweringKind.ATTENTION, RequirementStatus.REQUIRED, None
     if op.opcode == "conv2d":

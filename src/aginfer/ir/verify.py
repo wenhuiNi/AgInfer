@@ -43,6 +43,8 @@ _SUPPORTED_OPS = frozenset(
         "scaled_dot_product_attention",
         "conv2d",
         "linear",
+        "fp8_block_gemm",
+        "fp8_block_quantize",
         "gelu",
         "matmul",
         "reshape",
@@ -177,6 +179,14 @@ def _verify_op(
     states: dict[str, State],
     label: str,
 ) -> None:
+    if op.opcode in {"fp8_block_gemm", "fp8_block_quantize"}:
+        from .fp8 import verify_fp8_op
+        verify_fp8_op(op, inputs, label)
+        return
+    if any(t.dtype == DType.F8_E4M3 for t in (*inputs, *(v.type for v in op.outputs))):
+        if op.opcode not in {"constant_ref", "reshape", "transpose", "slice", "concat",
+                             "state_read", "state_write", "state_update"}:
+            raise ValidationError(f"{label}: FP8 storage requires an explicit scale-aware operation")
     if op.opcode == "constant":
         _signature(op, inputs=0, outputs=1, attributes={"value"}, label=label)
         output = op.outputs[0].type

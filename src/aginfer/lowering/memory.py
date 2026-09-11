@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 MEMORY_PLAN_SCHEMA = "aginfer.memory-plan.v1"
 DEFAULT_ARENA_ALIGNMENT = 256
 _UINT64_MAX = 2**64 - 1
-_DTYPE_BYTES = {"f32": 4, "f16": 2, "bf16": 2, "i32": 4, "bool": 1}
+_DTYPE_BYTES = {"f32": 4, "f16": 2, "bf16": 2, "f8_e4m3": 1, "i32": 4, "bool": 1}
 
 
 class AllocationRegion(str, Enum):

@@ -16,6 +16,7 @@ from ..providers.gelu_mul import GeluMulPayload
 from ..providers.rounded_mul_add import RoundedMulAddPayload
 from ..providers.compact_gate import CompactGatePayload
 from ..providers.state_update import StateUpdatePayload
+from ..providers.fp8 import Fp8Payload
 from ..schema import CudaArch
 
 
@@ -23,7 +24,7 @@ def _payload_arch(payload):
     # Both compact forms have a fixed SM120 envelope, enforced by their parser.
     if isinstance(payload, CompactGatePayload):
         return CudaArch.SM120
-    return payload.target_arch if isinstance(payload, RoundedAttentionPayload) else payload.problem.target_arch
+    return payload.target_arch if isinstance(payload, (RoundedAttentionPayload, Fp8Payload)) else payload.problem.target_arch
 
 
 def decode_command_payload(command):
@@ -36,6 +37,7 @@ def decode_command_payload(command):
         3: (p.FlashInferAttentionPayload, p.FlashInferPrefixAttentionPayload),
         4: (p.PatchProjectionPayload,),
         5: (RoundedAttentionPayload,),
+        6: (Fp8Payload,),
     }
     matches = []
     for cls in kinds.get(command.provider_id, ()):

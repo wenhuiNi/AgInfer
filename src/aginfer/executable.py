@@ -54,6 +54,7 @@ class ExecutableDType(IntEnum):
     BF16 = 3
     I32 = 4
     BOOL = 5
+    F8_E4M3 = 6  # Append; legacy executable IDs differ from public C/old plan IDs.
 
 
 class ExecutablePortKind(IntEnum):
@@ -71,6 +72,7 @@ _DTYPE_IDS = {
     "bf16": ExecutableDType.BF16,
     "i32": ExecutableDType.I32,
     "bool": ExecutableDType.BOOL,
+    "f8_e4m3": ExecutableDType.F8_E4M3,
 }
 _DTYPE_BYTES = {
     ExecutableDType.F32: 4,
@@ -78,6 +80,7 @@ _DTYPE_BYTES = {
     ExecutableDType.BF16: 2,
     ExecutableDType.I32: 4,
     ExecutableDType.BOOL: 1,
+    ExecutableDType.F8_E4M3: 1,
 }
 _UINT32_MAX = 2**32 - 1
 _UINT64_MAX = 2**64 - 1

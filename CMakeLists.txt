@@ -16,6 +16,7 @@ set(AGINFER_CUDA_ARCH "120" CACHE STRING
     "CUDA architecture number for the deployed AOT kernel bundle")
 
 add_library(aginfer_runtime STATIC
+  cpp/fp8_payload.cc
   cpp/action_slice_payload.cc
   cpp/adaptive_rms_norm_payload.cc
   cpp/command_stream.cc
@@ -97,6 +98,9 @@ if(AGINFER_ENABLE_CUDA)
     target_include_directories(aginfer_fp8 PUBLIC cpp PRIVATE
       ${AGINFER_CUTLASS_ROOT}/include ${AGINFER_CUTLASS_ROOT}/tools/util/include)
     target_link_libraries(aginfer_fp8 PUBLIC CUDA::cudart)
+    target_sources(aginfer_runtime PRIVATE cpp/providers/fp8_provider.cc)
+    target_compile_definitions(aginfer_runtime PRIVATE AGINFER_HAS_FP8=1)
+    target_link_libraries(aginfer_runtime PRIVATE aginfer_fp8)
     set_target_properties(aginfer_fp8 PROPERTIES
       CUDA_ARCHITECTURES OFF CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
     target_compile_options(aginfer_fp8 PRIVATE
@@ -192,7 +196,22 @@ option(AGINFER_BUILD_CUDA_TESTS "Build the real target-arch CUDA execution test"
 set(AGINFER_CUDA_TEST_ARCH "${AGINFER_CUDA_ARCH}" CACHE STRING
     "CUDA architecture number for the synthetic execution test")
 if(BUILD_TESTING)
+  add_executable(fp8_payload_test tests/fp8_payload_test.cc)
+  target_include_directories(fp8_payload_test PRIVATE cpp)
+  target_link_libraries(fp8_payload_test PRIVATE aginfer_runtime)
+  add_test(NAME fp8_payload_test COMMAND fp8_payload_test)
   if(AGINFER_ENABLE_CUDA AND AGINFER_ENABLE_EXPERIMENTAL_FP8 AND AGINFER_BUILD_CUDA_TESTS)
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fp8.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-bad.aim
+      COMMAND ${CMAKE_COMMAND} -E env PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/make_fp8_aim_fixture.py
+        ${AGINFER_AOT_CUBIN} ${CMAKE_CURRENT_BINARY_DIR}/fp8.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-bad.aim
+      DEPENDS aginfer_aot_kernels tests/make_fp8_aim_fixture.py src/aginfer/providers/fp8.py
+      VERBATIM)
+    add_custom_target(fp8_aim_fixture DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/fp8.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-bad.aim)
+    add_executable(fp8_aim_test tests/fp8_aim_test.cc)
+    target_link_libraries(fp8_aim_test PRIVATE aginfer_runtime CUDA::cudart)
+    add_dependencies(fp8_aim_test fp8_aim_fixture)
+    add_test(NAME fp8_aim_test COMMAND fp8_aim_test ${CMAKE_CURRENT_BINARY_DIR}/fp8.aim ${CMAKE_CURRENT_BINARY_DIR}/fp8-bad.aim)
     add_executable(fp8_block_gemm_test tests/fp8_block_gemm_test.cu)
     target_link_libraries(fp8_block_gemm_test PRIVATE aginfer_fp8)
     set_target_properties(fp8_block_gemm_test PROPERTIES

@@ -1,7 +1,7 @@
 # Experimental SM120 block128 FP8 components
 
-This is a native C++/CUDA component, **not yet an AIM provider or a validated
-pi0.5 precision policy**. Enabling its build does not change existing inference.
+This is a native C++/CUDA component with an **experimental AIM provider, not a
+validated pi0.5 precision policy**. Enabling its build does not change existing inference.
 It does not depend on FlashRT, Python, PyTorch, JIT, or a runtime autotuner.
 
 The GEMM follows the blockwise form of CUTLASS example 87b and the layout used
@@ -48,11 +48,41 @@ and zero GEMM workspace. These are component gates, not model E2E or speedups.
 
 ## Remaining integration gates
 
-Next: offline weight/scale packing; explicit FP8 physical operands and provider payload in
-AIM; per-region real-input sensitivity; original action accuracy gates,
+Next: offline weight/scale packing and model compiler selection/build receipts;
+per-region real-input sensitivity; original action accuracy gates,
 changed-input/restore and held-out controls; one short alternating paired
 E2E timing. Keep the full three-image/968-token/ten-step input profile. Do not
 replace existing BF16 execution or report model acceleration before these pass.
+
+## Experimental AIM command path
+
+Provider 6 / ABI 1.0 executes three explicit forms: block128 GEMM, BF16
+quantization, and packed GELU-mul quantization. The 128-byte little-endian
+`AIF8B1` payload fixes SM120, form, M/N/K and zero workspace; all remaining
+bytes are reserved and must be zero. GEMM reads A/W/A-scale/W-scale and writes
+BF16 output; producers read BF16 and write E4M3 bytes plus FP32 scales.
+No model name participates in dispatch. The provider is statically linked
+from the pinned CUTLASS component, not loaded from the AIM's AOT kernel module.
+A build without `AGINFER_ENABLE_EXPERIMENTAL_FP8` refuses provider 6 cleanly.
+This ABI does not yet supply the model compiler's FP8 selection/build receipt.
+
+ProgramIR uses explicit `fp8_block_quantize` / `fp8_block_gemm` operations.
+`f8_e4m3` is storage: implicit casts and ordinary arithmetic are refused,
+preventing accidental omission of scale operands. GEMM inputs and output are
+rank two, with the component envelope above. `producer=bf16` or `gelu_mul`
+selects the quantizer's existing rounding contract, not a new precision policy.
+Memory/executable plans account for one-byte FP8 storage. Executable dtype ID
+6 is new; it maps to existing public C dtype ID 4 without renumbering old
+executable I32/BOOL IDs. Old readers reject the unsupported executable dtype.
+
+`fp8_aim_test` loads a tiny generated AIM through the public C++ API and runs
+BF16 input → dynamic quantize → actual FP8 GEMM → BF16 output. It requires
+exactly two Graph nodes and checks six provider submissions over three
+changed-input/restored/poisoned replays, zero fallback, FP8 public port metadata,
+and malformed-payload partial-Prepare cleanup. Synthetic weights/scales are
+input ports in this initial contract, not a model checkpoint or calibration.
+The lightweight fixture source is public; generated AIMs stay in the build
+directory. This proves native AIM execution, not pi0.5 FP8 E2E or a speedup.
 
 ## Fused activation producer
 

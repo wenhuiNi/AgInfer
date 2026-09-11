@@ -92,6 +92,7 @@ std::uint64_t DTypeBytes(ExecutableDType dtype) noexcept {
     case ExecutableDType::kBf16:
       return 2;
     case ExecutableDType::kBool:
+    case ExecutableDType::kFp8E4m3:
       return 1;
   }
   return 0;

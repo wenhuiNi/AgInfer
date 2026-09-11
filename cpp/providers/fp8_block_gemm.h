@@ -7,7 +7,7 @@
 
 namespace aginfer::internal {
 
-// Experimental component, not an AIM provider or a precision-policy switch.
+// Experimental prepared component; the AIM adapter is in fp8_provider.h.
 struct Fp8BlockShape { int m = 0, n = 0, k = 0; };
 struct Fp8ReadBuffer { const void* data = nullptr; std::size_t bytes = 0; };
 struct Fp8WriteBuffer { void* data = nullptr; std::size_t bytes = 0; };

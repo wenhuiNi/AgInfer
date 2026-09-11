@@ -5,6 +5,9 @@
 #include <utility>
 
 #ifdef AGINFER_HAS_CUDA_PROVIDERS
+#ifdef AGINFER_HAS_FP8
+#include "providers/fp8_provider.h"
+#endif
 #include "providers/cublaslt_linear.h"
 #include "providers/patch_projection.h"
 #include "providers/projection_split.h"
@@ -81,6 +84,13 @@ Status PrepareProviderCommand(const CommandRecordView& record,
 #else
   if (output == nullptr || record.abi_major != 1 || record.abi_minor != 0)
     return Refused("unsupported executable provider ABI");
+  if(record.provider_id==6 && record.tag==CommandTag::kCudaKernel) {
+#ifdef AGINFER_HAS_FP8
+    return PrepareFp8Provider(payload,b,workspace,module,output);
+#else
+    return Refused("SM120 FP8 provider requires AGINFER_ENABLE_EXPERIMENTAL_FP8");
+#endif
+  }
   if (record.provider_id == 1 && record.tag == CommandTag::kCublasLtMatmul) {
     if (!Access(b, "rrrw")) return Refused("cuBLASLt operand contract mismatch");
     CublasLtLinearPayloadView p;

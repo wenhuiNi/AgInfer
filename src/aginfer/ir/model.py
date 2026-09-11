@@ -15,6 +15,8 @@ class DType(str, Enum):
     F32 = "f32"
     F16 = "f16"
     BF16 = "bf16"
+    # Quantized storage. Ordinary arithmetic must use explicit scale-aware ops.
+    F8_E4M3 = "f8_e4m3"
     I32 = "i32"
     BOOL = "bool"
 

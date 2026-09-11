@@ -34,6 +34,7 @@ enum class ExecutableDType : std::uint32_t {
   kBf16 = 3,
   kInt32 = 4,
   kBool = 5,
+  kFp8E4m3 = 6,
 };
 
 enum class ExecutablePortKind : std::uint32_t {
