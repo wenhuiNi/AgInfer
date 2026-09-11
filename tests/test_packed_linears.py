@@ -1,4 +1,5 @@
 from dataclasses import replace
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -28,7 +29,23 @@ def lowered_fixture(**kwargs):
     return s,m,ps
 
 
+def attention_output_linear():
+    return replace(linear(), problem=replace(linear().problem,k=1152),
+                   algorithm=CublasLtAlgorithm(21,17,4,1,0,0,9,0,0),workspace_bytes=144)
+
+
 class PackedLinearTests(unittest.TestCase):
+    def test_published_vision_selection_preserves_exact_compute_and_shapes(self):
+        data=json.loads((Path(__file__).resolve().parents[1]/'examples/pi05-vision-packed-linears.json').read_text())
+        selected=read_packed_algorithms(data)
+        # Only down has a positive paired model result. The faster standalone
+        # attention-output shape is deliberately absent from the recipe.
+        self.assertEqual(len(selected),1)
+        for p,original in zip(selected,(linear(),)):
+            self.assertEqual(p.batch,3)
+            self.assertEqual(p.problem,replace(original.problem,m=768))
+            self.assertEqual(p.linear,replace(original,problem=p.problem,workspace_bytes=original.workspace_bytes*3))
+
     def test_wire_and_workspace(self):
         for batch in (2,3,8):
             for dtype in (CublasLtDType.F32,CublasLtDType.BF16):
@@ -96,6 +113,7 @@ if __name__=='__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--fixtures':
         root=Path(sys.argv[2]);root.mkdir(exist_ok=True)
         for name,batch,p in (('f32x2',2,linear()),('f32x3',3,linear()),('f32x8',8,linear()),
+                            ('f32attnx3',3,attention_output_linear()),
                             ('bf16x2',2,linear(50,2560,1024,CublasLtDType.BF16))):
             merged=replace(p,problem=replace(p.problem,m=p.problem.m*batch),workspace_bytes=p.workspace_bytes*batch)
             (root/(name+'.original.bin')).write_bytes(p.to_bytes())

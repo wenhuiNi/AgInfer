@@ -91,6 +91,37 @@ passing unchanged gates of cosine >= .99999, max <= .006 and p99 <= .005.
 There is no new held-out or second-model certification. The form is opt-in;
 all other GEMM shapes remain unchanged.
 
+The public [pi0.5 selection](../examples/pi05-vision-packed-linears.json)
+contains **only down**. Pass it as `--packed-linears
+examples/pi05-vision-packed-linears.json` alongside the accepted nonquantized
+F32-QKV compilation flags and original fixed-algorithm selection. It pins
+SM120/cuBLASLt 120803, not a portable library-independent tactic. Other
+library versions require fresh offline selection and numerical acceptance.
+
+### Attention output extension: not promoted
+
+The next isolated experiment added 27 three-input M256/N1152/K1152 attention
+output groups. It retained their original FAST_TF32 algorithm 21, tile 17,
+split-K 4, reduction 1, stage 9; M768 AlgoCheck required 432 bytes. Synthetic
+copy-inclusive Graph boundaries improved from 52.220/52.184 to 37.228/36.858
+microseconds. Source, weights, original selection and AOT module stayed fixed.
+
+Against down-only, the model changed from 2857 to 2803 commands, 1117 to 1063
+GEMMs per Enqueue, 4209 to 4263 Graph nodes and 122,224,640 to 121,356,288 arena
+bytes. Maximum workspace remained 16,761,048 bytes. Original/changed-mask
+actions were bit-identical, unchanged official gates passed, repeat/restore/
+poison passed and fallback remained zero.
+
+The single Graph-on AB/BA model round measured baseline/candidate
+48.902145/47.736607 ms and 47.941185/49.397793 ms. Mean latency was
+48.421665/48.567200 ms, about 0.30% slower, with opposing pair directions.
+**No model speedup is established**, despite the boundary win. The ten-Enqueue
+check was not rerun to seek a favorable result; this form is excluded from the
+public selection and does not replace the down-only baseline. The generic
+provider still supports an explicit validated selection of this shape. Its
+additional public GPU test pins full-output and state/replay correctness, not
+a performance guarantee.
+
 Public tests cover Python packing/liveness/refusals and CPU wire parsing
 (including no-CUDA builds). GPU cases cover F32 batch 2/3/8 and BF16 batch 2
 with M50, nonzero bias, full bitwise output, captured replay, changed input,

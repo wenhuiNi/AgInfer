@@ -291,7 +291,7 @@ if(BUILD_TESTING)
   add_dependencies(state_update_test state_update_fixture)
   add_test(NAME state_update_test COMMAND state_update_test ${CMAKE_CURRENT_BINARY_DIR}/state-update.bin)
     set(AGINFER_PACKED_LINEAR_FIXTURES)
-    foreach(form f32x2 f32x3 f32x8 bf16x2)
+    foreach(form f32x2 f32x3 f32x8 bf16x2 f32attnx3)
       list(APPEND AGINFER_PACKED_LINEAR_FIXTURES
         ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.original.bin
         ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.packed.bin)
@@ -318,7 +318,7 @@ if(BUILD_TESTING)
     target_include_directories(packed_linear_cuda_test PRIVATE cpp)
     target_link_libraries(packed_linear_cuda_test PRIVATE aginfer_runtime CUDA::cudart)
     add_dependencies(packed_linear_cuda_test packed_linear_fixture)
-    foreach(form f32x2 f32x3 f32x8 bf16x2)
+    foreach(form f32x2 f32x3 f32x8 bf16x2 f32attnx3)
       add_test(NAME packed_linear_cuda_${form} COMMAND packed_linear_cuda_test
         ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.original.bin ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/${form}.packed.bin)
     endforeach()
