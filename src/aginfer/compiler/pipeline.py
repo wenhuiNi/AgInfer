@@ -47,7 +47,7 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
                    frontend="pi05", scratch=None, selection_report_path=None, fuse_projections=False, resident_kv=False,
                    constant_evaluator=None, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False,
                    bf16_large_linears=False, fp8_recipe_path=None, fp8_library_path=None,
-                   fuse_fp8_producers=False):
+                   fuse_fp8_producers=False, fuse_prefill_qkv=False):
     if frontend != "pi05":
         raise ValidationError("no delivered source frontend for this request")
     if fuse_fp8_producers and (fp8_recipe_path is None or not fuse_ffn):
@@ -68,9 +68,9 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
     source = open_source_package(str(source_path), offline=True)
     imported = Pi05SourceFrontend().import_program(source)
     program, constants, fusion = imported.program, source.constants, None
-    if fuse_projections or fuse_ffn:
+    if fuse_projections or fuse_ffn or fuse_prefill_qkv:
         from .projection_fusion import fuse_projections as transform, FusionConstantView
-        fusion = transform(program, qkv=fuse_projections, ffn=fuse_ffn)
+        fusion = transform(program, qkv=fuse_projections or fuse_prefill_qkv, ffn=fuse_ffn, prefill_qkv=fuse_prefill_qkv)
         program = fusion.program
         constants = FusionConstantView(source.constants, fusion.constants)
     resident = None

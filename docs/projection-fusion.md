@@ -44,6 +44,27 @@ case covers denoise projections only; vision and prefix are unchanged. Existing
 RoPE already fuses the BSHD-to-BHSD transpose. This change does not implement
 fused attention or remove the separate split memory traffic.
 
+`--fuse-prefill-qkv` on both selection and compilation extends the BF16
+shared-input form to `1 <= M <= 2048`, including small rows. The existing
+`--fuse-projections` envelope stays unchanged. F32 vision projections and
+nonzero biases are not covered. The same vectorized split kernel and 128-byte
+payload are reused; the parser now accepts up to 2048 rows. Older runtimes
+reject out-of-envelope payloads, so a newly compiled prefill artifact requires
+an updated runtime. This flag does not enable QKV/RoPE/cache-write fusion for
+prefill: split traffic and downstream rotary/cache work remain. Offline packed
+weights and GEMM shapes change, and selection/accuracy receipts must be renewed.
+Treat this as an opt-in candidate until same-policy full-model paired timing
+shows a net benefit, including the split and any otherwise-dead output channels.
+
+In the initial SM120 full-profile model check, the heuristic-first merged GEMM
+failed the existing action accuracy gate. A second, explicitly AlgoChecked
+split-K configuration passed the original and changed-mask gates, repeat,
+restore and poisoned-output checks with zero fallback, but short AB/BA timing
+did not establish a net speedup. Therefore prefill fusion remains off by
+default and is not an accepted performance baseline. Equal BF16 storage does
+not imply equal accumulation order: separate Q and K/V can use different
+split-K policies which one merged GEMM cannot retain simultaneously.
+
 Lightweight tests are in `tests/test_projection_fusion.py` and
 `tests/projection_split_test.cc`. Enable `AGINFER_BUILD_CUDA_TESTS` for the
 optional real-GPU split test. Checkpoints, real-model fixtures, AIMs and model

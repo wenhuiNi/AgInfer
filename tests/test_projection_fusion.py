@@ -26,6 +26,23 @@ def projection_program(rows=50, widths=(32, 8, 8), bias=0.0, dtype=DType.BF16, n
 
 
 class ProjectionFusionTests(unittest.TestCase):
+    def test_opt_in_prefill_qkv_preserves_outputs_and_lowers_split(self):
+        for name, widths in (('decoder', (32, 8, 8)), ('diffusion', (16, 16, 16))):
+            for rows in (129, 968, 2048):
+                p = projection_program(rows=rows, widths=widths, name=name)
+                self.assertFalse(fuse_projections(p).groups)
+                fused = fuse_projections(p, prefill_qkv=True)
+                self.assertEqual(len(fused.groups), 1)
+                self.assertEqual(fused.program.functions[0].outputs, p.functions[0].outputs)
+                self.assertEqual(fused.program.functions[0].inputs, p.functions[0].inputs)
+                split = lower_projection_splits(build_execution_schedule(fused.program), 64000, '6' * 64)
+                self.assertEqual(len(split.commands), 1)
+                self.assertEqual(decode_command_payload(split.commands[0].command).problem.rows, rows)
+        for kwargs in ({'rows': 2049}, {'rows': 968, 'dtype': DType.F32},
+                       {'rows': 968, 'bias': 1.0}, {'rows': 968, 'bias': -0.0}):
+            p = projection_program(**kwargs)
+            self.assertEqual(fuse_projections(p, prefill_qkv=True).program, p)
+
     def test_prefill_ffn_rows_and_exclusive_packed_activation(self):
         for rows in (129,968,2048,2049):
             p=projection_program(rows=rows,widths=(16384,16384))
@@ -159,11 +176,14 @@ class ProjectionFusionTests(unittest.TestCase):
         data = p.to_bytes()
         self.assertEqual(len(data), 128)
         self.assertEqual(ProjectionSplitPayload.from_bytes(data), p)
-        for offset in (0, 8, 10, 12, 16, 20, 72, 127):
+        for rows in (129, 968, 2048):
+            extended = replace(p, problem=replace(p.problem, rows=rows))
+            self.assertEqual(ProjectionSplitPayload.from_bytes(extended.to_bytes()), extended)
+        for offset in (0, 8, 10, 12, 18, 20, 72, 127):
             corrupted = bytearray(data)
             corrupted[offset] ^= 1 if offset == 20 else 128
             with self.subTest(offset=offset), self.assertRaises(FormatError):
                 ProjectionSplitPayload.from_bytes(corrupted)
-        for rows, widths in ((0, (8, 8, 8)), (129, (8, 8, 8)), (1, (7, 8, 8)), (1, (65536, 8, 8))):
+        for rows, widths in ((0, (8, 8, 8)), (2049, (8, 8, 8)), (1, (7, 8, 8)), (1, (65536, 8, 8))):
             with self.assertRaises(ValidationError):
                 replace(p, problem=ProjectionSplitProblem(CudaArch.SM120, rows, widths))

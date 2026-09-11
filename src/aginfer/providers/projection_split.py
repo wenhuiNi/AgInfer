@@ -20,7 +20,7 @@ class ProjectionSplitProblem:
     widths: tuple[int, int, int]
 
     def __post_init__(self):
-        if (self.target_arch != CudaArch.SM120 or type(self.rows) is not int or not 1 <= self.rows <= 128
+        if (self.target_arch != CudaArch.SM120 or type(self.rows) is not int or not 1 <= self.rows <= 2048
                 or not isinstance(self.widths, tuple) or len(self.widths) != 3
                 or any(type(w) is not int or w <= 0 or w % 8 for w in self.widths) or sum(self.widths) > 65536):
             raise ValidationError('projection split is outside its BF16 vectorized envelope')

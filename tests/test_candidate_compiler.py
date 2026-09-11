@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from aginfer.cli import main
 from aginfer.compiler.identity import canonical, digest, read_json
@@ -24,6 +25,20 @@ from tests.test_aot_layer_norm_provider import _program, _receipt
 
 
 class CandidateCompilerTests(unittest.TestCase):
+    def test_prefill_qkv_cli_option_reaches_compile_and_selection(self):
+        for command, function, extra in (
+            ('compile', 'aginfer.compiler.pipeline.compile_source',
+             ['--kernel-build-record', 'record', '--algorithms', 'algorithms']),
+            ('select-algorithms', 'aginfer.compiler.selection.select_source_algorithms',
+             ['--selector', 'selector', '--report', 'report'])):
+            for enabled in (False, True):
+                argv = [command, 'source', '--cubin', 'cubin', '--output', 'output'] + extra
+                if enabled:
+                    argv.append('--fuse-prefill-qkv')
+                with patch(function, return_value={}) as mocked, contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(main(argv), 0)
+                    self.assertIs(mocked.call_args.kwargs['fuse_prefill_qkv'], enabled)
+
     def binding(self):
         problem = LayerNormProblem(CudaArch.SM120)
         return BuildBinding((problem,), (LayerNormPayload(problem, 64000, "6" * 64),))

@@ -2,7 +2,7 @@
 
 Weights are concatenated offline along output channels, as in merged/QKV
 linear layers. Matching is by SSA/shape/constant semantics, never model names.
-QKV retains its small-row envelope; exclusive FFNs also cover prefill rows.
+QKV defaults to small rows; explicit prefill QKV and exclusive FFNs cover up to 2048 rows.
 Nonzero-bias forms are left alone.
 """
 from dataclasses import dataclass, replace
@@ -28,7 +28,7 @@ class FusionResult:
         return {"policy": self.policy, "static_groups": list(self.groups), "constants": self.constants}
 
 
-def fuse_projections(program, *, qkv=True, ffn=False):
+def fuse_projections(program, *, qkv=True, ffn=False, prefill_qkv=False):
     verify_program(program)
     constants, receipts, functions = {}, [], []
     for function in program.functions:
@@ -61,7 +61,7 @@ def fuse_projections(program, *, qkv=True, ffn=False):
             is_ffn = len(group) == 2 and ffn
             if ((not is_ffn and not (len(group) == 3 and qkv)) or t.dtype != DType.BF16 or t.device != Device.CUDA
                     or t.rank != 3 or t.shape[0] != 1 or type(t.shape[1]) is not int
-                    or not 1 <= t.shape[1] <= (2048 if is_ffn else 128) or type(t.shape[2]) is not int):
+                    or not 1 <= t.shape[1] <= (2048 if is_ffn or prefill_qkv else 128) or type(t.shape[2]) is not int):
                 continue
             projections = [op for _, op in group]
             if is_ffn:
@@ -128,6 +128,8 @@ def fuse_projections(program, *, qkv=True, ffn=False):
     optimized = replace(program, functions=tuple(functions))
     verify_program(optimized)
     policy = (f'shared-input-bf16.qkv{int(qkv)}-ffn-rows2048.v2' if ffn else POLICY)
+    if prefill_qkv:
+        policy = f'shared-input-bf16.qkv-rows2048.ffn{int(ffn)}.v3'
     return FusionResult(optimized, constants, tuple(receipts), policy)
 
 
