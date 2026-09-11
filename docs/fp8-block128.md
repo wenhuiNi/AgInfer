@@ -107,6 +107,32 @@ checks passed. Two short alternating E2E pairs measured baseline/candidate
 51.045/50.375 and 51.195/50.893 ms. This is a small, unlocked-clock diagnostic,
 not held-out fidelity, a default precision policy, or a robust speedup claim.
 
+The development example `examples/pi05-prefix-down16.fp8.json` targets the
+full-profile IR with `--fuse-projections --fuse-ffn --fuse-f32-projections`.
+It is not a universal pi0.5 precision recommendation. Supply the exact
+validated fixed algorithms for all remaining operations; in particular,
+heuristic-first F32 QKV selection previously failed the action gate. A changed
+IR deliberately rejects the example's digest rather than guessing new sites.
+
+After composition with validated F32 QKV fusion, a second real observation
+was held out from layer selection. Both camera images differed, while state,
+tokens, masks and initial noise stayed fixed. Inputs came through the original
+host preprocessor. The unmodified official host generated its reference, with
+all 81 captured tensors bit-identical on a null rerun. Original/held-out FP8
+actions respectively met the unchanged cosine/max/p99 gates at
+`0.999996666 / 0.003341809 / 0.002714813` and
+`0.999995303 / 0.004118666 / 0.003613354`. Changed-mask comparisons, repeat,
+restore and poisoned outputs passed; two FP8 commands ran per inference with
+zero fallback. The nonquantized baseline also passed the held-out reference.
+
+Each observation used one short Graph-on AB/BA round (10 total Enqueues
+including warmup and state checks). Mean savings were about 0.70 ms and
+0.39 ms; individual pairs were noisy. This is narrow held-out evidence from
+two initial observations of the same task, not cross-task quality, closed-loop
+success, a robust percentile speedup, or static-provider binary attestation.
+Checkpoints, observations, oracle tensors, AIMs and benchmark harnesses remain
+outside Git. Users must validate their own checkpoint and input distribution.
+
 `--fuse-fp8-producers` additionally composes the existing packed GELU/mul
 matcher with the explicit quantizer. It requires `--fuse-ffn` and an FP8
 recipe. Shared or exported intermediate views are retained; eligible private

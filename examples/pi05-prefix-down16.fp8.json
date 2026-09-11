@@ -1,0 +1,10 @@
+{
+  "schema": "aginfer.fp8-linear-recipe.v1",
+  "program_sha256": "13b4d1dec2e51c1b2b53dddeff188fd30975c9c84540651d83e988e609497b46",
+  "sites": [
+    {
+      "function": "pi05_prefix",
+      "output": "prefix.layer_16.mlp.output"
+    }
+  ]
+}
