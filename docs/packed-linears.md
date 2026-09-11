@@ -162,7 +162,7 @@ F32-QKV compilation flags and original fixed-algorithm selection. It pins
 SM120/cuBLASLt 120803, not a portable library-independent tactic. Other
 library versions require fresh offline selection and numerical acceptance.
 
-### Attention output extension: not promoted
+### Copy-based attention output extension: not promoted
 
 The next isolated experiment added 27 three-input M256/N1152/K1152 attention
 output groups. It retained their original FAST_TF32 algorithm 21, tile 17,
@@ -185,6 +185,33 @@ public selection and does not replace the down-only baseline. The generic
 provider still supports an explicit validated selection of this shape. Its
 additional public GPU test pins full-output and state/replay correctness, not
 a performance guarantee.
+
+### Direct attention output extension
+
+After direct-down acceptance, a separate experiment added the 27 attention
+output groups in **direct** form. The new
+[combined direct selection](../examples/pi05-vision-direct-down-attn.json)
+keeps the exact two previously checked inner algorithms and neither quantizes
+nor batches up/projector/QKV. It does not rehabilitate the copy-based result:
+the layout/execution form has changed and received its own model check.
+
+Against direct-down, commands/GEMMs changed from 2857/1117 to 2803/1063,
+Graph nodes from 4047 to 3939, and arena from 135,446,528 to 126,943,232 bytes.
+Workspace stayed 14,992,384 bytes. The larger batched commands also change
+topological scheduling and arena reuse; the smaller arena is an observed
+plan result, not a universal property of direct layout. Source/weight/AOT
+module/original fixed-selection identities remained unchanged.
+
+One Graph-on AB/BA round measured direct-down/combined:
+43.862751/43.232834 ms and 43.859425/43.799297 ms. Means were
+43.861088/43.516066 ms, about **0.79%** lower. Both pairs improved, but the
+second margin was small; no stable percentile gain is established. Do not
+subtract absolute times from older runs. Original and changed-mask actions
+were bit-identical, original official gates and repeat/restore/poison passed,
+fallback was zero, and the candidate submitted 5×1063 GEMMs over five of the
+ten total Enqueues. Full profile and precision were unchanged; this adds no
+held-out or second-model certification. The preceding synthetic copy/direct
+Graph microcheck was 37.178/30.716 and 37.110/30.804 microseconds per boundary.
 
 Public tests cover Python packing/liveness/refusals and CPU wire parsing
 (including no-CUDA builds). GPU cases cover F32 batch 2/3/8 and BF16 batch 2

@@ -47,6 +47,11 @@ class PackedLinearTests(unittest.TestCase):
             self.assertEqual(p.linear,replace(original,problem=p.problem,workspace_bytes=original.workspace_bytes*3))
         direct=json.loads((Path(__file__).resolve().parents[1]/'examples/pi05-vision-direct-rows.json').read_text())
         self.assertEqual(read_packed_algorithms(direct),tuple(replace(p,direct_io=True) for p in selected))
+        combined=json.loads((Path(__file__).resolve().parents[1]/'examples/pi05-vision-direct-down-attn.json').read_text())
+        attn=attention_output_linear()
+        attn=replace(attn,problem=replace(attn.problem,m=768),workspace_bytes=432)
+        self.assertEqual(read_packed_algorithms(combined),
+            (replace(selected[0],direct_io=True),PackedLinearPayload(3,attn,True)))
 
     def test_wire_and_workspace(self):
         for batch in (2,3,8):

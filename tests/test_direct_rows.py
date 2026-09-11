@@ -12,7 +12,7 @@ from aginfer.schema import CudaArch
 from tests.test_packed_linears import linear
 
 
-def direct_fixture(calls):
+def direct_fixture(calls, chained=False):
     t=TensorType(DType.F32,(4,16),device=Device.CUDA)
     w=TensorType(DType.F32,(16,16),device=Device.CUDA)
     b=TensorType(DType.F32,(16,),device=Device.CUDA)
@@ -21,6 +21,10 @@ def direct_fixture(calls):
          Op('gelu',('x',),(Value('h',t),),attributes(approximation='tanh')),
          Op('linear',('h','w','b'),(Value('z',t),)),
          Op('gelu',('z',),(Value('y',t),),attributes(approximation='tanh')))
+    if chained:
+        ops=ops[:-1]+(Op('gelu',('z',),(Value('bridge',t),),attributes(approximation='tanh')),
+             Op('linear',('bridge','w','b'),(Value('z2',t),)),
+             Op('gelu',('z2',),(Value('y',t),),attributes(approximation='tanh')))
     program=Program((Function('tower',(Value('x',t),),('y',),Region(ops)),
         Function('main',tuple(Value(f'x{i}',t) for i in range(calls)),tuple(f'y{i}' for i in range(calls)),
             Region(tuple(Op('call',(f'x{i}',),(Value(f'y{i}',t),),attributes(callee='tower',repeat=1)) for i in range(calls))))),'main')
@@ -35,6 +39,21 @@ def direct_fixture(calls):
 
 
 class DirectRowsTests(unittest.TestCase):
+    def test_two_direct_regions_keep_distinct_live_slices(self):
+        s,m,ps=direct_fixture(3,chained=True)
+        plan=replan_memory_for_commands(s,m,ps)
+        stream=assemble_command_stream(s,plan,ps,target_arch=CudaArch.SM120)
+        fused=[c for c in stream.commands if c.payload.startswith(b'AIBLM1')]
+        self.assertEqual(len(fused),2)
+        for c in fused:
+            for group in (c.operands[:3],c.operands[5:]):
+                offsets=[plan.allocations[o.value_id].offset for o in group]
+                self.assertEqual(offsets,[offsets[0]+i*256 for i in range(3)])
+        for i,a in enumerate(plan.intervals):
+            for b in plan.intervals[i+1:]:
+                if a.start<=b.end and b.start<=a.end:
+                    self.assertFalse(a.offset<b.offset+b.allocation_bytes and b.offset<a.offset+a.allocation_bytes)
+
     def test_contiguous_replanned_slices_and_union_lifetimes(self):
         for count in (2,3,8):
             s,m,ps=direct_fixture(count)
