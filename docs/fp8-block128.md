@@ -133,6 +133,28 @@ success, a robust percentile speedup, or static-provider binary attestation.
 Checkpoints, observations, oracle tensors, AIMs and benchmark harnesses remain
 outside Git. Users must validate their own checkpoint and input distribution.
 
+`examples/pi05-prefix-down15-16.fp8.json` adds only layer 15's down projection
+to that same digest-bound candidate. This is another **opt-in development
+recipe**, not a new default or a blanket FFN precision policy. Its matched
+baseline is the single-down FP8 candidate, keeping all other algorithms,
+inputs and the AOT module unchanged.
+
+| Observation | Two-down official action cosine / max / p99 | Single / two-down AB (ms) | Single / two-down BA (ms) |
+|---|---|---|---|
+| Original | 0.999994479 / 0.003928550 / 0.003714332 | 55.599743 / 54.695232 | 51.867519 / 53.120319 |
+| Second real observation | 0.999993447 / 0.005079895 / 0.004016205 | 54.819649 / 53.674786 | 52.673920 / 52.326080 |
+
+Both meet the original gates. Changed-mask comparisons, repeat, restoration
+and poisoned outputs passed, with four actual FP8 commands per inference and
+zero fallback. Each observation used 10 Enqueues with Graph on for both arms;
+both had 4155 Graph nodes. The AIM shrank by another 33,544,192 bytes, with
+unchanged arena/workspace. Timing is inconclusive overall: the original
+observation's mean was 0.174 ms slower, the second's 0.746 ms faster. Do not
+claim a stable incremental model speedup or prefer this recipe by default.
+The second observation was not used to choose the added site; this remains
+two-observation, same-task evidence, not broad held-out or closed-loop quality.
+Static-provider runtime identity enforcement remains pending for both recipes.
+
 `--fuse-fp8-producers` additionally composes the existing packed GELU/mul
 matcher with the explicit quantizer. It requires `--fuse-ffn` and an FP8
 recipe. Shared or exported intermediate views are retained; eligible private
