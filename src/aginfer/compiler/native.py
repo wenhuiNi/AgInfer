@@ -61,7 +61,7 @@ class FixedAlgorithms:
         return cls(linear, patch, tuple(sorted(attention, key=lambda x: x.variant)))
 
 
-def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, include_placements=False, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False, fuse_fp8_producers=False):
+def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, include_placements=False, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False, fuse_fp8_producers=False, interleave_shared_calls=False):
     arch = CudaArch.SM120
     digest = hashlib.sha256(cubin).hexdigest()
     if any(x.module_bytes != len(cubin) or x.module_sha256 != digest for x in algorithms.attention):
@@ -180,6 +180,9 @@ def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, 
     lowered, placements = lower(memory)
     from .dead_commands import eliminate_dead_commands
     memory, placements = eliminate_dead_commands(schedule, memory, placements)
+    if interleave_shared_calls:
+        from .call_interleave import interleave_shared_calls as interleave
+        placements = interleave(schedule, placements)
     memory = replan_memory_for_commands(schedule, memory, placements)
     commands = assemble_command_stream(schedule, memory, placements, target_arch=arch)
     capabilities = {cap.digest: cap for result in lowered.values() for cap in result.capabilities}

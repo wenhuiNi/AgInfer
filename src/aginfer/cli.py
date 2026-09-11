@@ -48,6 +48,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="fuse exclusive BF16 multiply/add while preserving product rounding")
     compile_parser.add_argument("--resident-kv", action="store_true",
         help="reuse prefix KV backing and overwrite only the current suffix")
+    compile_parser.add_argument("--interleave-shared-calls", action="store_true",
+        help="candidate layer-major ordering of independent shared-weight calls; replan liveness offline")
 
     selection_parser = commands.add_parser("select-algorithms", help="select fixed algorithms offline with native cuBLASLt AlgoCheck")
     selection_parser.add_argument("source", type=Path)
@@ -119,7 +121,8 @@ def main(argv: list[str] | None = None) -> int:
                 fuse_ffn=args.fuse_ffn, fuse_residual=args.fuse_residual,
                 bf16_large_linears=args.bf16_large_linears,
                 fp8_recipe_path=args.fp8_recipe, fp8_library_path=args.fp8_library,
-                fuse_fp8_producers=args.fuse_fp8_producers, fuse_prefill_qkv=args.fuse_prefill_qkv, fuse_prefill_kv=args.fuse_prefill_kv, fuse_f32_projections=args.fuse_f32_projections)
+                fuse_fp8_producers=args.fuse_fp8_producers, fuse_prefill_qkv=args.fuse_prefill_qkv, fuse_prefill_kv=args.fuse_prefill_kv, fuse_f32_projections=args.fuse_f32_projections,
+                interleave_shared_calls=args.interleave_shared_calls)
         elif args.command == "select-algorithms":
             from .compiler.selection import select_source_algorithms
             output = select_source_algorithms(args.source, cubin_path=args.cubin, selector_path=args.selector,

@@ -47,7 +47,8 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
                    frontend="pi05", scratch=None, selection_report_path=None, fuse_projections=False, resident_kv=False,
                    constant_evaluator=None, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False,
                    bf16_large_linears=False, fp8_recipe_path=None, fp8_library_path=None,
-                   fuse_fp8_producers=False, fuse_prefill_qkv=False, fuse_prefill_kv=False, fuse_f32_projections=False):
+                   fuse_fp8_producers=False, fuse_prefill_qkv=False, fuse_prefill_kv=False, fuse_f32_projections=False,
+                   interleave_shared_calls=False):
     if frontend != "pi05":
         raise ValidationError("no delivered source frontend for this request")
     if fuse_fp8_producers and (fp8_recipe_path is None or not fuse_ffn):
@@ -105,7 +106,8 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
     source_files = {asset.path: file_identity(source.assets.root / asset.path) for asset in source.manifest.assets}
     inventory, schedule, memory, commands, literals, capabilities, placements = lower_native_program(
         program, cubin, algorithms, include_placements=True, fuse_gelu_mul=fuse_gelu_mul,
-        fuse_ffn=fuse_ffn, fuse_residual=fuse_residual, fuse_fp8_producers=fuse_fp8_producers)
+        fuse_ffn=fuse_ffn, fuse_residual=fuse_residual, fuse_fp8_producers=fuse_fp8_producers,
+        interleave_shared_calls=interleave_shared_calls)
     with tempfile.TemporaryDirectory(prefix="aginfer-compile-", dir=scratch) as temporary:
         root = Path(temporary)
         # Freeze the exact kernel bytes read above against concurrent source edits.
@@ -151,6 +153,12 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
             "validation": {"status": "not_run", "capture_verified": False, "performance_claim": None}}
         if fusion is not None:
             build["projection_fusion"] = fusion.report()
+        if interleave_shared_calls:
+            from .call_interleave import POLICY
+            prioritized = [p for p in placements if p.scheduling_priority is not None]
+            build['command_scheduling'] = {'policy': POLICY, 'prioritized_commands': len(prioritized),
+                'invocations': sorted({schedule.ops[p.execution_index].invocation_id for p in prioritized}),
+                'changes_arithmetic': False, 'model_validation': 'not_run'}
         if resident is not None:
             build["resident_kv"] = resident.report()
         if folding is not None:

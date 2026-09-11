@@ -17,6 +17,8 @@ class CommandPlacement:
     execution_index: int
     covered_execution_indices: tuple[int, ...]
     command: ProviderCommand
+    # Offline scheduling hint only; data/state edges always take precedence.
+    scheduling_priority: int | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -37,6 +39,10 @@ class CommandPlacement:
             )
         if not isinstance(self.command, ProviderCommand):
             raise ValidationError("command placement requires a ProviderCommand")
+        if self.scheduling_priority is not None and (
+            type(self.scheduling_priority) is not int or self.scheduling_priority < 0
+        ):
+            raise ValidationError("command scheduling priority must be a non-negative integer")
 
     @classmethod
     def from_lowered(cls, lowered: object) -> "CommandPlacement":
@@ -139,16 +145,20 @@ def order_command_placements(
     for index, deps in enumerate(dependencies):
         for dependency in deps:
             users[dependency].add(index)
-    ready = [(p.execution_index, i) for i, p in enumerate(records) if not dependencies[i]]
+    def ready_key(index):
+        p = records[index]
+        return (p.execution_index if p.scheduling_priority is None else p.scheduling_priority,
+                p.execution_index, index)
+    ready = [ready_key(i) for i in range(len(records)) if not dependencies[i]]
     heapq.heapify(ready)
     result = []
     while ready:
-        _, index = heapq.heappop(ready)
+        _, _, index = heapq.heappop(ready)
         result.append(records[index])
         for user in users[index]:
             dependencies[user].remove(index)
             if not dependencies[user]:
-                heapq.heappush(ready, (records[user].execution_index, user))
+                heapq.heappush(ready, ready_key(user))
     if len(result) != len(records):
         raise ValidationError("fused command dependencies contain a cycle")
     return tuple(result)
