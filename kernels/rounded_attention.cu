@@ -117,6 +117,16 @@ __device__ void RoundedScoreSoftmax(__nv_bfloat16* scores,
 
 extern "C" __global__ void aginfer_rounded_softmax_pad_s968(
     __nv_bfloat16* scores, const std::uint8_t* mask) {
+  // Finite mask fill gives exactly K ones before normalization for a fully
+  // masked query. Keep QK/PV and the physical profile unchanged; fold only
+  // this softmax row, including when its unobserved raw scores are nonfinite.
+  const int row = blockIdx.x;
+  if (!mask[row % 968]) {
+    const auto uniform = __float2bfloat16_rn(1.0F / 968.0F);
+    for (int token = threadIdx.x; token < 968; token += 32)
+      scores[row * 968 + token] = uniform;
+    return;
+  }
   RoundedScoreSoftmax<968,968,true>(scores, mask);
 }
 extern "C" __global__ void aginfer_rounded_softmax_dense_s50_k1018(

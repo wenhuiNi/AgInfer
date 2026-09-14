@@ -29,3 +29,34 @@ fixture uses eight independent original-score buffers per Graph; upload and
 download are outside timing. Synthetic scores are only a local kernel test.
 Real-input full-model parity and paired E2E timing remain separate gates;
 small local improvements do not establish an E2E gain.
+
+## Prefix uniform-row folding: parity verified, speedup unproven
+
+The single-warp Q968 kernel can fold a fully masked query row: finite mask
+fill makes all 968 in-range exponentials exactly one and the padded ones
+zero, so it writes BF16(1/968) directly. This skips only score reads, exp and
+reduction within that softmax row. QK/PV, all physical query/key lengths,
+camera inputs, output layout and normal-query arithmetic remain unchanged.
+Mask values are evaluated for each invocation, not baked into the artifact.
+The symbol/ABI remains compatible because the output semantics are identical.
+
+Local GPU contracts pass against the existing grouped reference, including
+masked NaN/Inf raw scores, all-masked inputs, mask changes/restoration and
+Graph replay. A separate real-input pi0.5 check compared the original prefix
+kernel with the folded kernel using the same AIM, other kernels, algorithms,
+inputs and Graph-on policy. The diagnostic bound 17 prefix sites; both arms
+had 4398 Graph nodes. Original-input, changed-token-mask, restored-input and
+output-poison checks passed with bit-identical outputs and zero fallback.
+The changed input changed the output, and restoring it restored the output.
+
+The single diagnostic round used 12 Enqueues including warmups, three
+AB/BA/AB timing pairs and changed/restored-input checks. Baseline/folded
+latencies were 49.7828/50.1188, 50.0798/49.7517 and 49.7884/50.1153 ms.
+Pair directions varied: **no independent model speedup was established**.
+These historical results are not a benchmark of the latest optimized model.
+
+The accepted local AOT baseline already contains this folded kernel. Landing
+the implementation, regression tests and this evidence aligns tracked source
+with that baseline; it is not a newly measured performance improvement.
+Heavy model artifacts and diagnostic harnesses remain outside Git. No GPU
+rerun was performed for this source/documentation reconciliation.

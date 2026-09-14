@@ -23,6 +23,8 @@ int main(int argc,char**argv) {try {
     std::vector<std::uint8_t> mask(q==50?q*k:q);
     for(std::size_t i=0;i<n;++i) {
       const float v=(int((i*7919)%8192)-4096)/128.f;std::uint32_t bits;std::memcpy(&bits,&v,4);input[i]=bits>>16;
+      // A masked query must ignore NaN/Inf raw QK scores in both forms.
+      if(q==968 && (i/k)%q==0)input[i]=(i%3==0?0x7fc0:i%3==1?0x7f80:0xff80);
     }
     std::array<void*,2> score{};void* dm=nullptr;
     constexpr int copies=8;
@@ -30,6 +32,7 @@ int main(int argc,char**argv) {try {
     Check(cudaMalloc(&dm,mask.size())==cudaSuccess);
     auto fill=[&](int phase) {
       for(std::size_t i=0;i<mask.size();++i)mask[i]=((i+phase*3)%11)!=0;
+      if(phase==2)std::fill(mask.begin(),mask.end(),0);
       if(q==50)for(int i=0;i<k;++i)mask[i]=0;else mask[0]=0;
       Check(cudaMemcpyAsync(dm,mask.data(),mask.size(),cudaMemcpyHostToDevice,stream)==cudaSuccess);
       for(auto p:score)for(int copy=0;copy<copies;++copy)
@@ -59,7 +62,7 @@ int main(int argc,char**argv) {try {
       for(int copy=0;copy<copies;++copy)launch(arm,copy);
       Check(cudaStreamEndCapture(stream,&graph[arm])==cudaSuccess);Check(cudaGraphInstantiate(&exec[arm],graph[arm],0)==cudaSuccess);
     }
-    for(int phase:{1,0}) {
+    for(int phase:{1,2,0}) {
       fill(phase);for(auto e:exec)Check(cudaGraphLaunch(e,stream)==cudaSuccess);compare(copies);
       Check((result==first)==(phase==0));
     }
