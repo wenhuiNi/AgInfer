@@ -30,6 +30,12 @@ selection = {
 }
 ```
 
+`aginfer_cublaslt_select --check-fixed` performs that AlgoCheck without any
+search: each `AGINFER_LT_SELECT_V1` request line carries nine trailing
+algorithm configuration fields, which must reconstruct exactly and pass
+AlgoCheck within the declared workspace limit. The result reports the exact
+workspace for that M; a refusal is final, never a heuristic substitute.
+
 This is a fixed-payload input, not an autotuner or numerical certification.
 Changing M requires fresh offline AlgoCheck, copy-inclusive boundary timing
 and model acceptance; copying an original payload and guessing its workspace

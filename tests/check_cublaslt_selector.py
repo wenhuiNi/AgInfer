@@ -16,3 +16,7 @@ for bad in ("", "UNKNOWN 1\n", "AGINFER_LT_SELECT_V1 257\n", valid + "extra", va
             valid.replace("256 256 256", "3 256 256", 1), "x" * 65537):
     result = subprocess.run([binary, "--check-input"], input=bad, text=True, capture_output=True)
     assert result.returncode == 2 and not result.stdout, (bad[:80], result.stdout, result.stderr)
+# --check-fixed needs nine trailing algorithm fields per request; parsing refuses
+# their absence before any device query.
+result = subprocess.run([binary, "--check-fixed"], input=encode_requests(report["requests"][:1]), text=True, capture_output=True)
+assert result.returncode == 2 and not result.stdout and "truncated" in result.stderr, result.stderr

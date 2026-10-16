@@ -1,4 +1,6 @@
 // Offline compiler tool only. Optional bounded synthetic Graph timing; no runtime search.
+// --check-fixed AlgoChecks one caller-given algorithm configuration per request
+// (nine trailing integers) and reports its exact workspace; it never searches.
 #include <cublasLt.h>
 #include <cuda_runtime_api.h>
 #include <array>
@@ -27,8 +29,9 @@ struct Request {
   std::array<Layout, 3> layouts;
   std::uint64_t workspace;
   std::array<std::uint32_t, 3> alignments;
+  std::array<std::uint32_t, 9> fixed{};
 };
-std::vector<Request> ReadRequests() {
+std::vector<Request> ReadRequests(bool fixed) {
   std::string input;
   char ch;
   while (std::cin.get(ch)) {
@@ -48,6 +51,7 @@ std::vector<Request> ReadRequests() {
     for (auto& x : r.layouts) stream >> x.rows >> x.cols >> x.ld >> x.stride;
     stream >> r.workspace;
     for (auto& x : r.alignments) stream >> x;
+    if (fixed) for (auto& x : r.fixed) stream >> x;
     Require(bool(stream), "truncated or nonnumeric selection request");
     Require((r.dtype == 1 || r.dtype == 2) && (r.compute == 1 || r.compute == 2) &&
             (r.compute == 1 || r.dtype == 1) && (r.bias == 0 || r.bias == 1) &&
@@ -68,6 +72,8 @@ std::vector<Request> ReadRequests() {
             (r.batch == 1 || c.stride > 0), "matrix multiplication dimensions do not close");
     for (auto x : r.alignments)
       Require(x > 0 && x <= 256 && !(x & (x - 1)), "invalid pointer alignment");
+    for (std::size_t i = 0; i < r.fixed.size(); ++i)
+      Require(r.fixed[i] < (i >= 7 ? (1U << 16) : (1U << 31)), "invalid fixed algorithm field");
     requests.push_back(r);
   }
   stream >> std::ws;
@@ -111,8 +117,7 @@ struct Candidate {
 };
 #include "cublaslt_benchmark.h"
 #include "cublaslt_tiles.h"
-std::string Select(const Request& r, bool benchmark, bool prefill, bool tiles) {
-  Resources ctx;
+void Describe(Resources& ctx, const Request& r) {
   Check(cublasLtCreate(&ctx.handle));
   const auto dtype = r.dtype == 1 ? CUDA_R_32F : CUDA_R_16BF;
   const auto compute = r.compute == 1 ? CUBLAS_COMPUTE_32F : CUBLAS_COMPUTE_32F_FAST_TF32;
@@ -143,6 +148,47 @@ std::string Select(const Request& r, bool benchmark, bool prefill, bool tiles) {
     const auto alignment = r.alignments[i == 3 ? 2 : i];
     Check(cublasLtMatmulPreferenceSetAttribute(ctx.preference, prefs[i], &alignment, sizeof(alignment)));
   }
+}
+bool Reconstruct(const Resources& ctx, const Request& r, const std::array<std::uint32_t, 9>& config,
+                 cublasLtMatmulAlgo_t& out) {
+  const auto dtype = r.dtype == 1 ? CUDA_R_32F : CUDA_R_16BF;
+  const auto compute = r.compute == 1 ? CUBLAS_COMPUTE_32F : CUBLAS_COMPUTE_32F_FAST_TF32;
+  if (cublasLtMatmulAlgoInit(ctx.handle, compute, CUDA_R_32F, dtype, dtype, dtype, dtype,
+                            config[0], &out) != CUBLAS_STATUS_SUCCESS) return false;
+  bool valid = true;
+  for (std::size_t i = 1; i < config.size(); ++i) {
+    const auto bytes = i >= 7 ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
+    valid &= cublasLtMatmulAlgoConfigSetAttribute(&out, attributes[i], &config[i], bytes)
+             == CUBLAS_STATUS_SUCCESS;
+  }
+  std::array<std::uint32_t, 9> roundtrip{};
+  return valid && Config(out, roundtrip) && roundtrip == config;
+}
+bool AlgoCheck(const Resources& ctx, const Request& r, const cublasLtMatmulAlgo_t& algo,
+               std::size_t& workspace) {
+  cublasLtMatmulHeuristicResult_t checked{};
+  if (cublasLtMatmulAlgoCheck(ctx.handle, ctx.op, ctx.layouts[0], ctx.layouts[1],
+      ctx.layouts[2], ctx.layouts[2], &algo, &checked) != CUBLAS_STATUS_SUCCESS ||
+      checked.state != CUBLAS_STATUS_SUCCESS || checked.workspaceSize > r.workspace) return false;
+  workspace = checked.workspaceSize;
+  return true;
+}
+std::string CheckFixed(const Request& r) {
+  Resources ctx;
+  Describe(ctx, r);
+  cublasLtMatmulAlgo_t algo{};
+  std::size_t workspace = 0;
+  Require(Reconstruct(ctx, r, r.fixed, algo), "fixed algorithm does not reconstruct exactly");
+  Require(AlgoCheck(ctx, r, algo, workspace), "fixed algorithm fails AlgoCheck within declared envelope");
+  std::ostringstream out;
+  out << "{\"algorithm\":[";
+  for (std::size_t i = 0; i < r.fixed.size(); ++i) out << (i ? "," : "") << r.fixed[i];
+  out << "],\"workspace_bytes\":" << workspace << ",\"algo_check\":true}";
+  return out.str();
+}
+std::string Select(const Request& r, bool benchmark, bool prefill, bool tiles) {
+  Resources ctx;
+  Describe(ctx, r);
   std::array<cublasLtMatmulHeuristicResult_t, 32> candidates{};
   int count = 0;
   Check(cublasLtMatmulAlgoGetHeuristic(ctx.handle, ctx.op, ctx.layouts[0], ctx.layouts[1],
@@ -155,21 +201,10 @@ std::string Select(const Request& r, bool benchmark, bool prefill, bool tiles) {
     std::array<std::uint32_t, 9> config{};
     if (!Config(candidates[index].algo, config)) continue;
     cublasLtMatmulAlgo_t reconstructed{};
-    if (cublasLtMatmulAlgoInit(ctx.handle, compute, CUDA_R_32F, dtype, dtype, dtype, dtype,
-                              config[0], &reconstructed) != CUBLAS_STATUS_SUCCESS) continue;
-    bool valid = true;
-    for (std::size_t i = 1; i < config.size(); ++i) {
-      const auto bytes = i >= 7 ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
-      valid &= cublasLtMatmulAlgoConfigSetAttribute(&reconstructed, attributes[i], &config[i], bytes)
-               == CUBLAS_STATUS_SUCCESS;
-    }
-    std::array<std::uint32_t, 9> roundtrip{};
-    if (!valid || !Config(reconstructed, roundtrip) || roundtrip != config) continue;
-    cublasLtMatmulHeuristicResult_t checked{};
-    if (cublasLtMatmulAlgoCheck(ctx.handle, ctx.op, ctx.layouts[0], ctx.layouts[1],
-        ctx.layouts[2], ctx.layouts[2], &reconstructed, &checked) != CUBLAS_STATUS_SUCCESS ||
-        checked.state != CUBLAS_STATUS_SUCCESS || checked.workspaceSize > r.workspace) continue;
-    valid_candidates.push_back({reconstructed, config, checked.workspaceSize, index});
+    std::size_t workspace = 0;
+    if (!Reconstruct(ctx, r, config, reconstructed) || !AlgoCheck(ctx, r, reconstructed, workspace))
+      continue;
+    valid_candidates.push_back({reconstructed, config, workspace, index});
     if (!timed || tiles || valid_candidates.size() == 4) break;
   }
   Require(!valid_candidates.empty(), "no reconstructable AlgoCheck candidate within declared envelope");
@@ -194,8 +229,9 @@ int main(int argc, char** argv) {
     const bool prefill = tiles || (argc == 2 && std::string(argv[1]) == "--benchmark-prefill-gemm");
     const bool benchmark = prefill || (argc == 2 && std::string(argv[1]) == "--benchmark-small-gemm");
     const bool check_input = argc == 2 && std::string(argv[1]) == "--check-input";
-    Require(argc == 1 || benchmark || check_input, "unknown option");
-    const auto requests = ReadRequests();
+    const bool fixed = argc == 2 && std::string(argv[1]) == "--check-fixed";
+    Require(argc == 1 || benchmark || check_input || fixed, "unknown option");
+    const auto requests = ReadRequests(fixed);
     if (check_input) {
       std::cout << "{\"request_count\":" << requests.size() << ",\"input_valid\":true}\n";
       return 0;
@@ -209,11 +245,12 @@ int main(int argc, char** argv) {
     // into every payload and the runtime refuses any other cuBLASLt version.
     Require(arch == 89 || arch == 120, "selector requires a delivered SM89 or SM120 device");
     std::ostringstream out;
-    out << "{\"schema\":\"aginfer.lt-selection-probe.v" << (tiles ? 4 : prefill ? 3 : benchmark ? 2 : 1)
+    out << "{\"schema\":\"aginfer." << (fixed ? "lt-fixed-check.v1" : "lt-selection-probe.v")
+        << (fixed ? "" : std::to_string(tiles ? 4 : prefill ? 3 : benchmark ? 2 : 1))
         << "\",\"arch\":" << arch << ",\"cublaslt_version\":" << cublasLtGetVersion() << ","
         << "\"cuda_driver_version\":" << driver << ",\"results\":[";
     for (std::size_t i = 0; i < requests.size(); ++i) {
-      try { out << (i ? "," : "") << Select(requests[i], benchmark, prefill, tiles); }
+      try { out << (i ? "," : "") << (fixed ? CheckFixed(requests[i]) : Select(requests[i], benchmark, prefill, tiles)); }
       catch (const std::exception& e) { throw std::runtime_error("request " + std::to_string(i) + ": " + e.what()); }
     }
     std::cout << out.str() << "]}\n";
