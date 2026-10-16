@@ -10,6 +10,8 @@ option(AGINFER_ENABLE_EXPERIMENTAL_FP8
        "Build prepared SM120 block128 FP8 components (not an AIM precision mode)" OFF)
 option(AGINFER_BUILD_SHARED_RUNTIME
        "Build libaginfer.so exporting only the C ABI, for language bindings" ON)
+option(AGINFER_BUILD_DEV_OPS
+       "Build libaginfer_dev.so, the unstable single-command development API" ON)
 option(AGINFER_VERIFY_AIM_CHECKSUMS
        "Verify all AIM container checksums on load (always enabled in Debug)" OFF)
 set(AGINFER_AIM_CHECKSUMS_ENABLED
@@ -22,6 +24,7 @@ add_library(aginfer_runtime STATIC
   cpp/action_slice_payload.cc
   cpp/adaptive_rms_norm_payload.cc
   cpp/command_stream.cc
+  cpp/command_prepare.cc
   cpp/cublaslt_payload.cc
   cpp/packed_linear_payload.cc
   cpp/cuda_driver.cc
@@ -216,6 +219,21 @@ if(AGINFER_BUILD_SHARED_RUNTIME)
     ${CMAKE_CURRENT_SOURCE_DIR}/cpp/c_api_export.map)
 endif()
 
+if(AGINFER_BUILD_DEV_OPS)
+  if(CMAKE_VERSION VERSION_LESS 3.24)
+    message(FATAL_ERROR "AGINFER_BUILD_DEV_OPS requires CMake 3.24 (WHOLE_ARCHIVE)")
+  endif()
+  # Separate from the deployment library: libaginfer exports no ai_dev_* symbol.
+  add_library(aginfer_dev SHARED cpp/dev_ops.cc)
+  target_compile_features(aginfer_dev PRIVATE cxx_std_20)
+  target_include_directories(aginfer_dev PRIVATE cpp)
+  target_compile_options(aginfer_dev PRIVATE -Wall -Wextra -Wpedantic)
+  target_link_libraries(aginfer_dev PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,aginfer_runtime>")
+  target_link_options(aginfer_dev PRIVATE
+    -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/cpp/dev_ops_export.map -Wl,--no-undefined)
+  set_property(TARGET aginfer_dev APPEND PROPERTY LINK_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/cpp/dev_ops_export.map)
+endif()
 include(CTest)
 option(AGINFER_BUILD_CUDA_TESTS "Build the real target-arch CUDA execution test" OFF)
 set(AGINFER_CUDA_TEST_ARCH "${AGINFER_CUDA_ARCH}" CACHE STRING
@@ -358,6 +376,15 @@ if(BUILD_TESTING)
         $<TARGET_FILE:aginfer_run>
         ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph.aim ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph-bad.aim)
       add_dependencies(aginfer_run cuda_graph_fixture)
+    endif()
+    if(TARGET aginfer AND TARGET aginfer_dev)
+      # L3: the dynamic command executor equals a deployment session bit for bit.
+      add_test(NAME dev_executor_test COMMAND ${CMAKE_COMMAND} -E env
+        PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src
+        AGINFER_LIBRARY=$<TARGET_FILE:aginfer> AGINFER_DEV_LIBRARY=$<TARGET_FILE:aginfer_dev>
+        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_dev_executor.py
+        ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph.aim ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph-bad.aim)
+      add_dependencies(aginfer_dev cuda_graph_fixture)
     endif()
   endif()
   if(AGINFER_ENABLE_CUDA AND AGINFER_BUILD_CUDA_TESTS AND AGINFER_CUDA_ARCH STREQUAL "120")

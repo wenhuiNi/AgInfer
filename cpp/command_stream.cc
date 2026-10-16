@@ -80,6 +80,11 @@ bool ParsedCommandStream::ReadCommand(std::uint32_t index,
   const std::uint8_t* record =
       data + static_cast<std::size_t>(commands_offset) +
       static_cast<std::size_t>(index) * kCommandRecordSize;
+  DecodeCommandRecord(record, output);
+  return true;
+}
+
+void DecodeCommandRecord(const std::uint8_t* record, CommandRecordView* output) noexcept {
   output->tag = static_cast<CommandTag>(ReadU32(record));
   output->provider_id = ReadU32(record + 4);
   output->abi_major = ReadU32(record + 8);
@@ -93,7 +98,6 @@ bool ParsedCommandStream::ReadCommand(std::uint32_t index,
   output->workspace_bytes = ReadU64(record + 48);
   std::copy_n(record + 56, output->capability_digest.size(),
               output->capability_digest.begin());
-  return true;
 }
 
 bool ParsedCommandStream::ReadOperand(std::uint32_t index,

@@ -1,4 +1,5 @@
 #include "executable_session.h"
+#include "command_prepare.h"
 #include "sha256.h"
 #include <algorithm>
 #include <limits>
@@ -21,39 +22,6 @@ ai_dtype PublicDType(ExecutableDType type) {
   }
   return 0;
 }
-bool Overlap(const CommandBuffer& a, const CommandBuffer& b) {
-  auto x = reinterpret_cast<std::uintptr_t>(a.data), y = reinterpret_cast<std::uintptr_t>(b.data);
-  return x <= y ? y - x < a.bytes : x - y < b.bytes;
-}
-#ifdef AGINFER_HAS_CUDA_PROVIDERS
-Status PreflightLibraries(const std::vector<std::unique_ptr<PreparedCommand>>& commands) {
-  if (std::none_of(commands.begin(), commands.end(),
-      [](const auto& c){return c->NeedsLibraryPreflight();})) return Status::Ok();
-  struct Capture {
-    cudaStream_t stream=nullptr;
-    cudaGraph_t graph=nullptr;
-    ~Capture(){if(graph)cudaGraphDestroy(graph);if(stream)cudaStreamDestroy(stream);}
-  } capture;
-  auto checked=[](cudaError_t error) {
-    return error==cudaSuccess ? Status::Ok() : Status(StatusCode::kCudaError,
-        std::string("library initialization preflight: ")+cudaGetErrorString(error));
-  };
-  auto status=checked(cudaStreamCreateWithFlags(&capture.stream,cudaStreamNonBlocking));
-  if(!status.ok())return status;
-  status=checked(cudaStreamBeginCapture(capture.stream,cudaStreamCaptureModeThreadLocal));
-  if(!status.ok())return status;
-  // Capture constructs nodes only: input contents are never read and no model
-  // state/output is modified. It must not increment the submission ledger.
-  for(const auto& command:commands) {
-    if(!command->NeedsLibraryPreflight())continue;
-    status=command->Execute(capture.stream);
-    if(!status.ok())break;
-  }
-  const auto ended=checked(cudaStreamEndCapture(capture.stream,&capture.graph));
-  if(!status.ok())return status;
-  return ended;
-}
-#endif
 }  // namespace
 
 ExecutableSession::ExecutableSession(const ParsedExecutablePlan& plan,
@@ -199,23 +167,16 @@ Status ExecutableSession::Prepare() {
       }
       operands.push_back(b);
     }
-    for (std::size_t a = 0; a < operands.size(); ++a)
-      for (std::size_t b = a + 1; b < operands.size(); ++b)
-        if ((operands[a].access != CommandOperandAccess::kRead || operands[b].access != CommandOperandAccess::kRead)
-            && Overlap(operands[a], operands[b]))
-          return Invalid("command input/output ranges overlap");
     std::span<const std::uint8_t> payload; stream.Payload(i, &payload);
     CommandBuffer workspace{record.workspace_bytes ? reinterpret_cast<void*>(workspace_ + record.workspace_offset) : nullptr,
                             record.workspace_bytes};
     std::unique_ptr<PreparedCommand> command;
-    status = PrepareProviderCommand(record, payload, operands, workspace, module, &command);
+    status = PrepareCommand(record, payload, operands, workspace, module, &command);
     if (!status.ok()) return Status(status.code(), "command " + std::to_string(i) + ": " + status.message());
     commands_.push_back(std::move(command)); provider_ids_.push_back(record.provider_id);
   }
-#ifdef AGINFER_HAS_CUDA_PROVIDERS
-  status=PreflightLibraries(commands_);
-  if(!status.ok())return status;
-#endif
+  status = PreflightLibraries(commands_);
+  if (!status.ok()) return status;
   if (cuda_graph_) {
     status = PrepareGraph();
     if (!status.ok()) return status;

@@ -79,4 +79,8 @@ struct ParsedCommandStream {
 Status ParseCommandStream(const std::uint8_t* data, std::size_t size,
                           ParsedCommandStream* output);
 
+// Decodes one 96-byte record. Stream-relative fields (first operand, payload
+// offset) are copied as-is; a caller outside a stream ignores them.
+void DecodeCommandRecord(const std::uint8_t* record, CommandRecordView* output) noexcept;
+
 }  // namespace aginfer::internal

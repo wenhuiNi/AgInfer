@@ -1,0 +1,7 @@
+{
+  global:
+    ai_dev_*;
+    ai_status_name;
+  local:
+    *;
+};

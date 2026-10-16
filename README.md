@@ -152,6 +152,8 @@ runtime has no Python/JIT dependency. See the
 The build also produces `libaginfer.so` (C ABI symbols only) for the
 `aginfer.runtime` ctypes binding and the `aginfer_run` reference runner; see
 [shared library and Python binding](docs/runtime-contract.md#shared-library-and-python-binding).
+`libaginfer_dev.so` and `aginfer.dev` run the same commands one at a time for
+development; see [dynamic mode](docs/dev-ops.md).
 
 Select another supported deployment architecture explicitly with
 `-DAGINFER_CUDA_ARCH=89` or `110`. A contract-only build without the CUDA

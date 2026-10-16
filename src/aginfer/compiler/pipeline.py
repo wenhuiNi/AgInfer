@@ -1,4 +1,6 @@
 """Source-to-AIM candidate compilation. No input executable plan is accepted."""
+from contextlib import contextmanager
+from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 import platform
@@ -8,7 +10,7 @@ from .identity import canonical, compiler_identity, digest, file_identity, read_
 from .native import FixedAlgorithms, lower_native_program
 from ..aim import AimWriter, Compatibility, FileVariantPayload, ProviderRequirement, _validate_cubin, _reject_ptx
 from ..errors import ValidationError
-from ..executable import compile_executable_plan
+from ..executable import ExecutablePlan, compile_executable_plan
 from ..ir import dump_program
 from ..lowering import dump_execution_schedule, dump_lowering_inventory
 from ..lowering.memory import dump_memory_plan
@@ -46,21 +48,56 @@ def validate_kernel_record(record, cubin):
     return CudaArch(arch)
 
 
-def compile_source(source_path, *, output, cubin_path, kernel_record_path, algorithms_path,
-                   frontend="pi05", scratch=None, selection_report_path=None, fuse_projections=False, resident_kv=False,
-                   constant_evaluator=None, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False,
-                   bf16_large_linears=False, fp8_recipe_path=None, fp8_library_path=None,
-                   fuse_fp8_producers=False, fuse_prefill_qkv=False, fuse_prefill_kv=False, fuse_f32_projections=False,
-                   interleave_shared_calls=False, packed_linears_path=None):
-    if frontend != "pi05":
-        raise ValidationError("no delivered source frontend for this request")
-    if fuse_fp8_producers and (fp8_recipe_path is None or not fuse_ffn):
-        raise ValidationError('FP8 producer fusion requires an explicit FP8 recipe and packed FFN fusion')
+@dataclass(frozen=True)
+class NativeBuild:
+    """Everything an AIM variant holds, before it is written. Files live in a
+    temporary directory that exists only inside ``build_source``."""
+    arch: CudaArch
+    cubin: bytes
+    cubin_path: Path
+    plan: ExecutablePlan
+    plan_path: Path
+    weights_path: Path
+    weights_bytes: int
+    entry_inputs: tuple
+    entry_outputs: tuple
+    value_count: int
+    manifest: dict
+    summary: dict
+
+
+def compile_source(source_path, *, output, **options):
+    """Compile a checkpoint to a candidate AIM; ``options`` are those of ``build_source``."""
     output = Path(output)
     if output.exists():
         raise ValidationError("compile output already exists; choose a new artifact path")
     if not output.parent.is_dir():
         raise ValidationError("compile output directory does not exist")
+    with build_source(source_path, **options) as build:
+        info = AimWriter.write_streaming(output, platform=Platform.LINUX_X86_64_GNU,
+            manifest=build.manifest,
+            graph={"inputs": list(build.entry_inputs), "outputs": list(build.entry_outputs)},
+            tensors={"count": build.value_count},
+            compatibility=Compatibility(cuda_driver_min=13000, cuda_runtime_min=12080,
+                cuda_runtime_max=12999, providers=(ProviderRequirement(1, 12, 12),)),
+            variants=(FileVariantPayload(build.arch, build.cubin_path, build.weights_path, build.plan_path),))
+    return {"status": "compiled_candidate", "build_sha256": build.manifest["build_sha256"],
+        "aim_checksum": info.file_sha256, "file": file_identity(output), **build.summary}
+
+
+@contextmanager
+def build_source(source_path, *, cubin_path, kernel_record_path, algorithms_path,
+                 frontend="pi05", scratch=None, selection_report_path=None, fuse_projections=False, resident_kv=False,
+                 constant_evaluator=None, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False,
+                 bf16_large_linears=False, fp8_recipe_path=None, fp8_library_path=None,
+                 fuse_fp8_producers=False, fuse_prefill_qkv=False, fuse_prefill_kv=False, fuse_f32_projections=False,
+                 interleave_shared_calls=False, packed_linears_path=None):
+    """Run the whole offline build (lowering, folding, weight packing, plan) without
+    writing an AIM. Yields a ``NativeBuild``; the dynamic mode executes it directly."""
+    if frontend != "pi05":
+        raise ValidationError("no delivered source frontend for this request")
+    if fuse_fp8_producers and (fp8_recipe_path is None or not fuse_ffn):
+        raise ValidationError('FP8 producer fusion requires an explicit FP8 recipe and packed FFN fusion')
     cubin_path = Path(cubin_path)
     if cubin_path.stat().st_size > 256 * 1024 * 1024:
         raise ValidationError("CUBIN exceeds compilation size limit")
@@ -189,15 +226,8 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
         if selection_report is not None:
             build["algorithm_selection"] = selection_report
         manifest = {"status": "unvalidated_candidate", "build": build, "build_sha256": digest(build)}
-        info = AimWriter.write_streaming(output, platform=Platform.LINUX_X86_64_GNU,
-            manifest=manifest,
-            graph={"inputs": list(schedule.entry_inputs), "outputs": list(schedule.entry_outputs)},
-            tensors={"count": len(schedule.values)},
-            compatibility=Compatibility(cuda_driver_min=13000, cuda_runtime_min=12080,
-                cuda_runtime_max=12999, providers=(ProviderRequirement(1, 12, 12),)),
-            variants=(FileVariantPayload(arch, frozen_cubin, weights.path, plan_path),))
-    return {"status": "compiled_candidate", "build_sha256": manifest["build_sha256"],
-        "aim_checksum": info.file_sha256, "file": file_identity(output),
-        "commands": len(commands.commands), "capabilities": len(capabilities),
-        "arena_bytes": memory.arena_bytes, "workspace_bytes": commands.workspace_bytes,
-        "validation": "not_run"}
+        yield NativeBuild(arch, cubin, frozen_cubin, plan, plan_path, Path(weights.path), weights.byte_size,
+            tuple(schedule.entry_inputs), tuple(schedule.entry_outputs), len(schedule.values), manifest,
+            {"commands": len(commands.commands), "capabilities": len(capabilities),
+             "arena_bytes": memory.arena_bytes, "workspace_bytes": commands.workspace_bytes,
+             "validation": "not_run"})
