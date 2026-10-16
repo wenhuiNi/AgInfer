@@ -1,6 +1,8 @@
 // Offline compiler tool only. Optional bounded synthetic Graph timing; no runtime search.
 // --check-fixed AlgoChecks one caller-given algorithm configuration per request
 // (nine trailing integers) and reports its exact workspace; it never searches.
+// --explore-prefill reports all candidates of large-M BF16 GEMMs (timing and
+// numerical difference); it never selects.
 #include <cublasLt.h>
 #include <cuda_runtime_api.h>
 #include <array>
@@ -186,6 +188,7 @@ std::string CheckFixed(const Request& r) {
   out << "],\"workspace_bytes\":" << workspace << ",\"algo_check\":true}";
   return out.str();
 }
+#include "cublaslt_explore.h"
 std::string Select(const Request& r, bool benchmark, bool prefill, bool tiles) {
   Resources ctx;
   Describe(ctx, r);
@@ -230,7 +233,8 @@ int main(int argc, char** argv) {
     const bool benchmark = prefill || (argc == 2 && std::string(argv[1]) == "--benchmark-small-gemm");
     const bool check_input = argc == 2 && std::string(argv[1]) == "--check-input";
     const bool fixed = argc == 2 && std::string(argv[1]) == "--check-fixed";
-    Require(argc == 1 || benchmark || check_input || fixed, "unknown option");
+    const bool explore = argc == 2 && std::string(argv[1]) == "--explore-prefill";
+    Require(argc == 1 || benchmark || check_input || fixed || explore, "unknown option");
     const auto requests = ReadRequests(fixed);
     if (check_input) {
       std::cout << "{\"request_count\":" << requests.size() << ",\"input_valid\":true}\n";
@@ -245,12 +249,15 @@ int main(int argc, char** argv) {
     // into every payload and the runtime refuses any other cuBLASLt version.
     Require(arch == 89 || arch == 120, "selector requires a delivered SM89 or SM120 device");
     std::ostringstream out;
-    out << "{\"schema\":\"aginfer." << (fixed ? "lt-fixed-check.v1" : "lt-selection-probe.v")
-        << (fixed ? "" : std::to_string(tiles ? 4 : prefill ? 3 : benchmark ? 2 : 1))
+    out << "{\"schema\":\"aginfer." << (fixed ? "lt-fixed-check.v1" : explore ? "lt-explore-probe.v1" : "lt-selection-probe.v")
+        << (fixed || explore ? "" : std::to_string(tiles ? 4 : prefill ? 3 : benchmark ? 2 : 1))
         << "\",\"arch\":" << arch << ",\"cublaslt_version\":" << cublasLtGetVersion() << ","
         << "\"cuda_driver_version\":" << driver << ",\"results\":[";
     for (std::size_t i = 0; i < requests.size(); ++i) {
-      try { out << (i ? "," : "") << (fixed ? CheckFixed(requests[i]) : Select(requests[i], benchmark, prefill, tiles)); }
+      try {
+        out << (i ? "," : "") << (fixed ? CheckFixed(requests[i]) : explore ? Explore(requests[i])
+                                  : Select(requests[i], benchmark, prefill, tiles));
+      }
       catch (const std::exception& e) { throw std::runtime_error("request " + std::to_string(i) + ": " + e.what()); }
     }
     std::cout << out.str() << "]}\n";

@@ -51,6 +51,15 @@ all nine public algorithm configuration fields, and selects the first whose
 round-trip and AlgoCheck succeed within the declared workspace limit. It does
 **not** benchmark candidates by default or claim the fastest implementation.
 
+`aginfer_cublaslt_select --explore-prefill` is an exploration aid, not a
+selection policy. For each request inside the prefill envelope it reports every
+reconstructable, AlgoCheck-approved heuristic candidate with a five-round
+alternating synthetic Graph timing and its maximum and relative-L2 difference
+from the first candidate. It never selects. A candidate that is not bit-exact
+changes the accumulation order, so adopting it means editing the fixed algorithm
+file (compiled without the now-mismatched selection report) and passing
+model-level acceptance on real inputs.
+
 `select-algorithms --benchmark-small-gemm` instead enables a bounded offline
 prefilter: at most four reconstructable candidates for contiguous, 256-byte
 aligned BF16/FP32-accumulate biased GEMMs with batch 1, M=2..128, N/K>=256 and
