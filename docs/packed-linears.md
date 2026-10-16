@@ -224,3 +224,38 @@ Public tests cover Python packing/liveness/refusals and CPU wire parsing
 with M50, nonzero bias, full bitwise output, captured replay, changed input,
 restore and malformed bindings. Synthetic inputs are contract tests, not
 calibration data. Heavy AIMs, real inputs and performance harnesses stay local.
+
+## SM89 direct down + attention output acceptance
+
+The SM120 selections above cannot run on SM89 (cuBLASLt 120805). The
+[SM89 combined direct selection](../examples/pi05-vision-direct-down-attn.sm89.json)
+was rebuilt from the SM89 fixed selection, not from the SM120 payloads: each
+group keeps its **SM89** M256 algorithm and `--check-fixed` supplied the M768
+workspace. Down (N1152/K4304) keeps FAST_TF32 algorithm 21, tile 20, split-K 7,
+reduction 1, stage 9 and needs 216 bytes (M256 needed 72). Attention output
+(N1152/K1152) keeps algorithm 21, tile 15, split-K 1, reduction 0, stage 12
+with zero workspace at both M. These differ from the SM120 algorithms; no
+SM120 tactic was carried over.
+
+Both arms used the same SM89 CUBIN, weights, original fixed selection, Graph
+on and the full three-camera profile; the candidate only adds
+`--packed-linears`.
+
+| Metric | SM89 baseline | Direct down + attention output |
+|---|---:|---:|
+| Commands per Enqueue | 2911 | 2803 |
+| Graph nodes | 4164 | 4002 |
+| Arena bytes | 112,230,400 | 126,943,232 |
+| Workspace bytes | 14,992,384 | 14,992,384 |
+| A/B pair, median of 10 Enqueues, ms | 77.744 | 74.955 |
+| B/A pair, median of 10 Enqueues, ms | 79.976 | 76.303 |
+
+Mean of medians went from 78.860 to 75.629 ms, about **4.1%** lower. Both
+pair directions improved by more than the same-arm spread (2.23 ms baseline,
+1.35 ms candidate). This is one short round on an unlocked GPU that also drives
+the desktop: one baseline Enqueue (72.67 ms) was faster than every candidate
+Enqueue, so no tail-latency gain is claimed. The candidate's action output is
+bit-identical to the baseline (SHA-256 `0cad3e0d…`); official action gates
+(cosine 0.9999940 / max 0.00421 / p99 0.00387), repeat, changed input, restore,
+output poison and Python/C++ runner equality passed, with zero fallback.
+Intermediate-boundary gates are not exported by the AIM and were not checked.

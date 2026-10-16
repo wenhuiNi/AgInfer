@@ -53,6 +53,16 @@ class PackedLinearTests(unittest.TestCase):
         self.assertEqual(read_packed_algorithms(combined),
             (replace(selected[0],direct_io=True),PackedLinearPayload(3,attn,True)))
 
+    def test_sm89_direct_selection_keeps_sm89_original_algorithms(self):
+        data=json.loads((Path(__file__).resolve().parents[1]/'examples/pi05-vision-direct-down-attn.sm89.json').read_text())
+        def sm89(k,algo,workspace):
+            return CublasLtLinearPayload(CublasLtLinearProblem(CudaArch.SM89,CublasLtDType.F32,768,1152,k),
+                120805,algo,workspace,256,256,256,256,256,2)
+        # Original SM89 M256 configurations; workspace is the M768 AlgoCheck result.
+        self.assertEqual(read_packed_algorithms(data),
+            (PackedLinearPayload(3,sm89(4304,CublasLtAlgorithm(21,20,7,1,0,0,9,0,0),216),True),
+             PackedLinearPayload(3,sm89(1152,CublasLtAlgorithm(21,15,1,0,0,0,12,0,0),0),True)))
+
     def test_wire_and_workspace(self):
         for batch in (2,3,8):
             for dtype in (CublasLtDType.F32,CublasLtDType.BF16):
