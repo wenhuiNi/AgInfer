@@ -149,3 +149,41 @@ without stream capture. This is not the same as serializing a captured graph:
 vendor-library internal function handles and arguments need a supported ownership
 and relocation contract. The current implementation captures once per prepared
 session, not once per inference. See the [CUDA Graph API](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__GRAPH.html).
+
+## Shared library and Python binding
+
+The CMake target `aginfer` (option `AGINFER_BUILD_SHARED_RUNTIME`, default ON,
+CMake ≥ 3.24) builds `libaginfer.so` from the same archive that static C++
+consumers link. A linker version script exports only `ai_*` symbols; it adds
+no entry points and has no Python dependency.
+
+`aginfer.runtime` is a ctypes binding over that library. It is the same
+Load → Bind → Prepare → Enqueue path, not a second implementation:
+
+```python
+from aginfer.runtime import Runtime
+session = Runtime().load("model.aim").session()
+io = session.allocate_io()          # torch tensors bound to every port
+session.prepare()
+io["x"].copy_(x)
+session.enqueue(torch.cuda.current_stream())
+```
+
+- The library is found from the `library` argument, then `AGINFER_LIBRARY`,
+  then the dynamic loader path.
+- Importing the module does not import torch. `allocate_io` and `bind`
+  (tensor checks) need torch; `bind_pointer(port, address, byte_size)` does
+  not.
+- Execution-plan v2 carries no port names, so `ai_port_info.diagnostic_name`
+  is empty. The binding names ports from the AIM graph section (entry inputs,
+  then outputs, in port-id order). Binding itself always uses port ids.
+- Errors are raised as `RuntimeStatusError` with the `ai_status` name and the
+  session or thread error text.
+- Ownership follows the C contract: the session keeps its model and runtime
+  alive and holds a reference to every bound tensor until `close`.
+
+`aginfer_run` is the reference C++ runner for the same ABI: raw input files in
+(`--in PORT=FILE`, PORT a port id or diagnostic name), raw output files out,
+and one JSON receipt line with command, fallback and graph counters. The
+`python_runtime_binding_test` CTest compares the binding with this runner byte
+for byte on a synthetic graph AIM.

@@ -11,7 +11,8 @@ from aginfer.lowering import (CommandOperand, CommandStream, CommandTag, Operand
 from aginfer.providers import AotPointwiseProblem, CudaKernelDType, CudaKernelId, CudaKernelPayload
 from aginfer.schema import CudaArch, Platform
 
-module = Path(sys.argv[1]).read_bytes()
+arch = CudaArch.parse(sys.argv[1])
+module = Path(sys.argv[2]).read_bytes()
 tensor = TensorType(DType.F32, (256,), device=Device.CUDA)
 ops = (
     Op("add", ("x", "y"), (Value("tmp", tensor),)),
@@ -21,8 +22,8 @@ function = Function("main", (Value("x", tensor), Value("y", tensor)), ("out",), 
 program = Program(functions=(function,), entry="main")
 schedule = build_execution_schedule(program)
 memory = build_memory_plan(schedule)
-problem = AotPointwiseProblem(CudaArch.SM120, CudaKernelId.ADD_F32, "add", CudaKernelDType.F32, 256)
-for bad, path in enumerate(sys.argv[2:]):
+problem = AotPointwiseProblem(arch, CudaKernelId.ADD_F32, "add", CudaKernelDType.F32, 256)
+for bad, path in enumerate(sys.argv[3:]):
     commands = []
     for index, op in enumerate(schedule.ops):
         # Bad second command exercises partial-Prepare cleanup and no fallback.
@@ -33,12 +34,13 @@ for bad, path in enumerate(sys.argv[2:]):
             tuple(CommandOperand(v, OperandAccess.READ) for v in op.inputs) +
             tuple(CommandOperand(v, OperandAccess.WRITE) for v in op.outputs),
             payload, capture_safe=False))
-    stream = CommandStream(target_arch=CudaArch.SM120,
+    stream = CommandStream(target_arch=arch,
         memory_plan_sha256=hashlib.sha256(dump_memory_plan(memory).encode()).hexdigest(),
         value_count=len(schedule.values), arena_bytes=memory.arena_bytes,
         state_bytes=memory.state_bytes, workspace_bytes=0, commands=tuple(commands))
     plan = compile_executable_plan(schedule, memory, stream, (), weights_bytes=256)
     AimWriter.write(Path(path), platform=Platform.LINUX_X86_64_GNU,
-        manifest={"kind": "synthetic-cuda-graph-contract"}, graph={}, tensors={},
+        manifest={"kind": "synthetic-cuda-graph-contract"},
+        graph={"inputs": list(schedule.entry_inputs), "outputs": list(schedule.entry_outputs)}, tensors={},
         compatibility=Compatibility(cuda_driver_min=12000),
-        variants=(VariantPayload(CudaArch.SM120, module, bytes(256), plan.data),))
+        variants=(VariantPayload(arch, module, bytes(256), plan.data),))

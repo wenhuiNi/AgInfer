@@ -8,6 +8,8 @@ option(AGINFER_ENABLE_FLASHINFER_ATTENTION
 option(AGINFER_BUILD_COMPILER_TOOLS "Build offline CUDA compiler selection tools" ON)
 option(AGINFER_ENABLE_EXPERIMENTAL_FP8
        "Build prepared SM120 block128 FP8 components (not an AIM precision mode)" OFF)
+option(AGINFER_BUILD_SHARED_RUNTIME
+       "Build libaginfer.so exporting only the C ABI, for language bindings" ON)
 option(AGINFER_VERIFY_AIM_CHECKSUMS
        "Verify all AIM container checksums on load (always enabled in Debug)" OFF)
 set(AGINFER_AIM_CHECKSUMS_ENABLED
@@ -53,6 +55,7 @@ target_include_directories(aginfer_runtime PUBLIC include PRIVATE cpp)
 target_compile_options(aginfer_runtime PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>)
 target_link_libraries(aginfer_runtime PRIVATE ${CMAKE_DL_LIBS})
+set_property(TARGET aginfer_runtime PROPERTY POSITION_INDEPENDENT_CODE ON)
 if(AGINFER_ENABLE_CUDA)
   target_compile_definitions(aginfer_runtime PRIVATE AGINFER_HAS_CUDA_PROVIDERS=1)
   find_package(CUDAToolkit REQUIRED)
@@ -97,6 +100,7 @@ if(AGINFER_ENABLE_CUDA)
     enable_language(CUDA)
     add_library(aginfer_fp8 STATIC
       cpp/providers/fp8_block_gemm.cu cpp/providers/fp8_block_quantize.cu)
+    set_property(TARGET aginfer_fp8 PROPERTY POSITION_INDEPENDENT_CODE ON)
     target_include_directories(aginfer_fp8 PUBLIC cpp PRIVATE
       ${AGINFER_CUTLASS_ROOT}/include ${AGINFER_CUTLASS_ROOT}/tools/util/include)
     target_link_libraries(aginfer_fp8 PUBLIC CUDA::cudart)
@@ -108,6 +112,11 @@ if(AGINFER_ENABLE_CUDA)
     target_compile_options(aginfer_fp8 PRIVATE
       $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr;--generate-code=arch=compute_120a,code=sm_120a>)
   endif()
+  # Reference C++ runner: raw-file IO around the public C ABI.
+  add_executable(aginfer_run tools/run_aim.cc)
+  target_compile_features(aginfer_run PRIVATE cxx_std_17)
+  target_compile_options(aginfer_run PRIVATE -Wall -Wextra -Wpedantic)
+  target_link_libraries(aginfer_run PRIVATE aginfer_runtime CUDA::cudart)
   if(AGINFER_BUILD_COMPILER_TOOLS)
     add_executable(aginfer_constant_eval tools/constant_eval.cc)
     target_compile_features(aginfer_constant_eval PRIVATE cxx_std_17)
@@ -191,6 +200,20 @@ if(AGINFER_ENABLE_CUDA)
   # Both targets consume the CUBIN: order them so Make cannot launch its
   # generation rule twice in parallel through separate target makefiles.
   add_dependencies(aginfer_kernel_build_record aginfer_aot_kernels)
+endif()
+
+if(AGINFER_BUILD_SHARED_RUNTIME)
+  if(CMAKE_VERSION VERSION_LESS 3.24)
+    message(FATAL_ERROR "AGINFER_BUILD_SHARED_RUNTIME requires CMake 3.24 (WHOLE_ARCHIVE)")
+  endif()
+  # Same archive as static consumers; the version script keeps only ai_* visible.
+  add_library(aginfer SHARED cpp/c_api_export.map)
+  set_target_properties(aginfer PROPERTIES LINKER_LANGUAGE CXX)
+  target_link_libraries(aginfer PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,aginfer_runtime>")
+  target_link_options(aginfer PRIVATE
+    -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/cpp/c_api_export.map -Wl,--no-undefined)
+  set_property(TARGET aginfer APPEND PROPERTY LINK_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/cpp/c_api_export.map)
 endif()
 
 include(CTest)
@@ -314,6 +337,29 @@ if(BUILD_TESTING)
       ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/f32x3.original.bin ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/f32x3.packed.bin)
     add_test(NAME packed_linear_direct_test COMMAND packed_linear_test
       ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/f32x3.original.bin ${CMAKE_CURRENT_BINARY_DIR}/packed-linears/f32x3.direct.bin)
+  if(AGINFER_ENABLE_CUDA AND AGINFER_BUILD_CUDA_TESTS)
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph.aim ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph-bad.aim
+      COMMAND ${CMAKE_COMMAND} -E env PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/make_cuda_graph_fixture.py ${AGINFER_CUDA_ARCH}
+        ${AGINFER_AOT_CUBIN} ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph.aim ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph-bad.aim
+      DEPENDS aginfer_aot_kernels tests/make_cuda_graph_fixture.py ${AGINFER_AOT_CUBIN} VERBATIM)
+    add_custom_target(cuda_graph_fixture DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph.aim ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph-bad.aim)
+    add_executable(cuda_graph_session_test tests/cuda_graph_session_test.cc)
+    target_link_libraries(cuda_graph_session_test PRIVATE aginfer_runtime CUDA::cudart)
+    add_dependencies(cuda_graph_session_test cuda_graph_fixture)
+    add_test(NAME cuda_graph_session_test COMMAND cuda_graph_session_test
+      ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph.aim ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph-bad.aim)
+    if(TARGET aginfer AND TARGET aginfer_run)
+      # L2: the Python binding and the C++ runner must produce identical bytes.
+      add_test(NAME python_runtime_binding_test COMMAND ${CMAKE_COMMAND} -E env
+        PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src:${CMAKE_CURRENT_SOURCE_DIR}
+        AGINFER_LIBRARY=$<TARGET_FILE:aginfer>
+        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_runtime_binding.py
+        $<TARGET_FILE:aginfer_run>
+        ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph.aim ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph-bad.aim)
+      add_dependencies(aginfer_run cuda_graph_fixture)
+    endif()
+  endif()
   if(AGINFER_ENABLE_CUDA AND AGINFER_BUILD_CUDA_TESTS AND AGINFER_CUDA_ARCH STREQUAL "120")
     add_executable(packed_linear_cuda_test tests/packed_linear_test.cc)
     target_compile_definitions(packed_linear_cuda_test PRIVATE TEST_CUDA=1)
@@ -363,17 +409,6 @@ if(BUILD_TESTING)
         ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_constant_eval.py
         $<TARGET_FILE:aginfer_constant_eval> ${AGINFER_AOT_CUBIN})
     endif()
-    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph.aim ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph-bad.aim
-      COMMAND ${CMAKE_COMMAND} -E env PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src
-        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/make_cuda_graph_fixture.py
-        ${AGINFER_AOT_CUBIN} ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph.aim ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph-bad.aim
-      DEPENDS aginfer_aot_kernels tests/make_cuda_graph_fixture.py ${AGINFER_AOT_CUBIN} VERBATIM)
-    add_custom_target(cuda_graph_fixture DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph.aim ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph-bad.aim)
-    add_executable(cuda_graph_session_test tests/cuda_graph_session_test.cc)
-    target_link_libraries(cuda_graph_session_test PRIVATE aginfer_runtime CUDA::cudart)
-    add_dependencies(cuda_graph_session_test cuda_graph_fixture)
-    add_test(NAME cuda_graph_session_test COMMAND cuda_graph_session_test
-      ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph.aim ${CMAKE_CURRENT_BINARY_DIR}/cuda-graph-bad.aim)
     add_executable(state_update_cuda_test tests/state_update_test.cc)
     target_compile_definitions(state_update_cuda_test PRIVATE TEST_CUDA=1)
     target_compile_features(state_update_cuda_test PRIVATE cxx_std_20)

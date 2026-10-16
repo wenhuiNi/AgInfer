@@ -1,0 +1,6 @@
+{
+  global:
+    ai_*;
+  local:
+    *;
+};

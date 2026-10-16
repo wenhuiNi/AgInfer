@@ -149,6 +149,10 @@ Only the pinned FlashInfer and CCCL sources are consumed; the deployment
 runtime has no Python/JIT dependency. See the
 [exact attention provider contract](docs/flashinfer-attention.md).
 
+The build also produces `libaginfer.so` (C ABI symbols only) for the
+`aginfer.runtime` ctypes binding and the `aginfer_run` reference runner; see
+[shared library and Python binding](docs/runtime-contract.md#shared-library-and-python-binding).
+
 Select another supported deployment architecture explicitly with
 `-DAGINFER_CUDA_ARCH=89` or `110`. A contract-only build without the CUDA
 Toolkit/provider link is available as an intentional opt-out:
