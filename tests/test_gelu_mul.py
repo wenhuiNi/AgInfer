@@ -28,7 +28,7 @@ def program(shape=(1, 50, 4096), dtype=DType.BF16, exported=False, extra=False, 
 class GeluMulTests(unittest.TestCase):
     def test_command_liveness_eliminates_intermediate_storage(self):
         schedule = build_execution_schedule(program())
-        result = lower_gelu_mul(schedule, 64000, '6' * 64)
+        result = lower_gelu_mul(schedule, 64000, '6' * 64, target_arch=CudaArch.SM120)
         placements = placements_from_partial_lowering(schedule, result)
         memory = replan_memory_for_commands(schedule, build_memory_plan(schedule), placements)
         self.assertEqual(memory.allocations[schedule.ops[0].outputs[0]].region, AllocationRegion.UNUSED)
@@ -39,7 +39,7 @@ class GeluMulTests(unittest.TestCase):
         for shape in ((1, 50, 4096), (1, 968, 16384), (37,)):
             for reverse in (False, True):
                 schedule = build_execution_schedule(program(shape=shape, reverse=reverse))
-                result = lower_gelu_mul(schedule, 64000, '6' * 64)
+                result = lower_gelu_mul(schedule, 64000, '6' * 64, target_arch=CudaArch.SM120)
                 self.assertEqual(len(result.commands), 1)
                 command = result.commands[0]
                 self.assertEqual(len(command.fused_execution_indices), 2)
@@ -53,7 +53,7 @@ class GeluMulTests(unittest.TestCase):
 
     def test_no_exported_shared_or_out_of_contract_intermediate(self):
         for kwargs in ({'exported': True}, {'extra': True}, {'dtype': DType.F32}, {'shape': (1 << 27,)}):
-            self.assertFalse(lower_gelu_mul(build_execution_schedule(program(**kwargs)), 1, '1' * 64).commands)
+            self.assertFalse(lower_gelu_mul(build_execution_schedule(program(**kwargs)), 1, '1' * 64, target_arch=CudaArch.SM120).commands)
         p = program()
         f = p.functions[0]
         ops = (replace(f.body.ops[0], attributes=attributes(approximation='erf')), f.body.ops[1])
@@ -61,11 +61,11 @@ class GeluMulTests(unittest.TestCase):
         # refuses unsupported approximations, and lowering must refuse them too.
         s = build_execution_schedule(p)
         s = replace(s, ops=(replace(s.ops[0], attributes=ops[0].attributes), s.ops[1]))
-        self.assertFalse(lower_gelu_mul(s, 1, '1' * 64).commands)
+        self.assertFalse(lower_gelu_mul(s, 1, '1' * 64, target_arch=CudaArch.SM120).commands)
 
     def test_two_activated_inputs_do_not_claim_one_mul_twice(self):
         s = build_execution_schedule(program(both=True))
-        result = lower_gelu_mul(s, 1, '1' * 64)
+        result = lower_gelu_mul(s, 1, '1' * 64, target_arch=CudaArch.SM120)
         self.assertEqual(len(result.commands), 1)
         self.assertEqual(result.commands[0].fused_execution_indices, (0, 2))
 

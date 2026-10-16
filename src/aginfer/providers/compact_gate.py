@@ -18,15 +18,22 @@ class CompactGatePayload:
     kind: str
     module_bytes: int
     module_sha256: str
+    target_arch: CudaArch
 
     def __post_init__(self):
         if self.kind not in MAGICS:
             raise ValidationError('unknown compact-gate form')
-        RoundedMulAddPayload(RoundedMulAddProblem(CudaArch.SM120,51200),self.module_bytes,self.module_sha256)
+        self._base()
+
+    @property
+    def problem(self):
+        return RoundedMulAddProblem(self.target_arch,51200)
+
+    def _base(self):
+        return RoundedMulAddPayload(self.problem,self.module_bytes,self.module_sha256)
 
     def to_bytes(self):
-        base=RoundedMulAddPayload(RoundedMulAddProblem(CudaArch.SM120,51200),self.module_bytes,self.module_sha256)
-        return MAGICS[self.kind] + base.to_bytes()[8:]
+        return MAGICS[self.kind] + self._base().to_bytes()[8:]
 
     @classmethod
     def from_bytes(cls,data):
@@ -36,7 +43,7 @@ class CompactGatePayload:
         base=RoundedMulAddPayload.from_bytes(MAGIC+bytes(data[8:]))
         if base.problem.numel!=51200:
             raise FormatError('compact-gate form requires rows50/width1024')
-        return cls(kind,base.module_bytes,base.module_sha256)
+        return cls(kind,base.module_bytes,base.module_sha256,base.problem.target_arch)
 
 
 def compact_gate_commands(schedule, lowered, module_bytes, module_sha256):
@@ -54,14 +61,15 @@ def compact_gate_commands(schedule, lowered, module_bytes, module_sha256):
     exported={v for _,v in schedule.entry_outputs}
     norms=list(lowered['adaptive'].commands)
     residuals=list(lowered['rounded_mul_add'].commands)
+    arch=RoundedMulAddPayload.from_bytes(residuals[0].command.payload).problem.target_arch if residuals else None
     caps={'adaptive':list(lowered['adaptive'].capabilities),
           'rounded_mul_add':list(lowered['rounded_mul_add'].capabilities)}
     def change(placed,kind,operands,group):
-        payload=CompactGatePayload(kind,module_bytes,module_sha256).to_bytes()
+        payload=CompactGatePayload(kind,module_bytes,module_sha256,arch).to_bytes()
         inputs=tuple(schedule.values[o.value_id].type for o in operands if o.access==OperandAccess.READ)
         outputs=tuple(schedule.values[o.value_id].type for o in operands if o.access==OperandAccess.WRITE)
         cap=ProviderCapability(2,1,0,'aginfer-aot-cuda=1','aginfer.compact_gate.'+kind+'.v1',
-            hashlib.sha256(payload).hexdigest(),CudaArch.SM120,LoweringKind.AOT_CUDA,
+            hashlib.sha256(payload).hexdigest(),arch,LoweringKind.AOT_CUDA,
             'compact_gate_'+kind,inputs,outputs,(('gate_round','bf16'),),False,0)
         caps[group].append(cap)
         return replace(placed,command=replace(placed.command,operands=operands,payload=payload,
@@ -130,9 +138,10 @@ def fuse_residual_norm_commands(schedule,lowered,module_bytes,module_sha256):
                for o in (ro[1],no[1])):
             replaced.append(r); continue
         operands=(*ro[:3],no[1],ro[3],no[2])
-        payload=CompactGatePayload('residual_norm',module_bytes,module_sha256).to_bytes()
+        arch=CompactGatePayload.from_bytes(r.command.payload).target_arch
+        payload=CompactGatePayload('residual_norm',module_bytes,module_sha256,arch).to_bytes()
         cap=ProviderCapability(2,1,0,'aginfer-aot-cuda=1','aginfer.compact_gate.residual_norm.v1',
-            hashlib.sha256(payload).hexdigest(),CudaArch.SM120,LoweringKind.AOT_CUDA,'compact_gate_residual_norm',
+            hashlib.sha256(payload).hexdigest(),arch,LoweringKind.AOT_CUDA,'compact_gate_residual_norm',
             tuple(schedule.values[o.value_id].type for o in operands[:4]),
             tuple(schedule.values[o.value_id].type for o in operands[4:]),(('gate_round','bf16'),),False,0)
         indices=tuple(sorted(set(r.fused_execution_indices)|set(n.fused_execution_indices)))

@@ -104,7 +104,7 @@ class AotRmsNormProviderTests(unittest.TestCase):
                 dataclasses.replace(items[0], attributes=(("epsilon", 1.0e-5),)),
                 target_arch=CudaArch.SM120,
             )
-        with self.assertRaisesRegex(ValidationError, "require SM120"):
+        with self.assertRaisesRegex(ValidationError, "delivered AOT architecture"):
             RmsNormProblem.from_inventory(items[0], target_arch=CudaArch.SM110)
 
     def test_payload_is_fixed_and_fail_closed_for_both_variants(self) -> None:

@@ -19,7 +19,7 @@ from ..providers.cublaslt import CublasLtAlgorithm, CublasLtDType, CublasLtLinea
 from ..providers.patch_projection import PatchProjectionProblem
 from ..providers.rounded_attention import RoundedAttentionPayload
 from ..recipes import Pi05SourceFrontend
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 from ..source_package import open_source_package
 
 POLICY = "heuristic-first-reconstructable.v1"
@@ -161,7 +161,19 @@ def normalize_tile_result(item, request):
     return {**{k:v for k,v in item.items() if k not in ('selected_index','tile_search')},'heuristic_rank':chosen}
 
 
-def checked_results(probe, requests, *, benchmark=False, prefill=False, tiles=False):
+def _cubin_arch(cubin):
+    """The single delivered architecture a CUBIN was built for."""
+    for arch in sorted(AOT_ARCHES):
+        try:
+            _validate_cubin(cubin, arch, "selection input")
+        except ValidationError:
+            continue
+        return arch
+    raise ValidationError("selection CUBIN does not target a delivered architecture")
+
+
+def checked_results(probe, requests, *, benchmark=False, prefill=False, tiles=False,
+                    expected_arch=None, cublaslt_version=None):
     if tiles:
         prefill=True
     if prefill:
@@ -169,8 +181,10 @@ def checked_results(probe, requests, *, benchmark=False, prefill=False, tiles=Fa
     fields = {"schema", "arch", "cublaslt_version", "cuda_driver_version", "results"}
     if (not isinstance(probe, dict) or set(probe) != fields
             or probe["schema"] != f"aginfer.lt-selection-probe.v{4 if tiles else 3 if prefill else 2 if benchmark else 1}"
-            or type(probe["arch"]) is not int or probe["arch"] != 120
-            or type(probe["cublaslt_version"]) is not int or probe["cublaslt_version"] != 120803
+            or type(probe["arch"]) is not int or probe["arch"] not in AOT_ARCHES
+            or (expected_arch is not None and probe["arch"] != expected_arch)
+            or type(probe["cublaslt_version"]) is not int or probe["cublaslt_version"] <= 0
+            or (cublaslt_version is not None and probe["cublaslt_version"] != cublaslt_version)
             or type(probe["cuda_driver_version"]) is not int or probe["cuda_driver_version"] <= 0
             or not isinstance(probe["results"], list) or len(probe["results"]) != len(requests)):
         raise ValidationError("selection helper returned incompatible target/version/count")
@@ -246,7 +260,9 @@ def validate_selection_report(report, selection, cubin, program_sha256=None):
         raise ValidationError("selection descriptors differ from fixed payloads")
     results = checked_results(report["probe"], expected, benchmark=report['policy'] == BENCHMARK_POLICY,
                               prefill=report['policy'] == PREFILL_BENCHMARK_POLICY,
-                              tiles=report['policy'] == TILE_BENCHMARK_POLICY)
+                              tiles=report['policy'] == TILE_BENCHMARK_POLICY,
+                              expected_arch=int(algorithms.target_arch),
+                              cublaslt_version=algorithms.patch.cublaslt_version)
     index = 0
     for p in algorithms.linear + (algorithms.patch,):
         if (p.algorithm, p.workspace_bytes) != results[index]:
@@ -280,7 +296,7 @@ def select_source_algorithms(source_path, *, cubin_path, selector_path, output, 
     if cubin_path.stat().st_size > 256 * 1024 * 1024:
         raise ValidationError("selection CUBIN exceeds size limit")
     cubin = cubin_path.read_bytes()
-    _validate_cubin(cubin, CudaArch.SM120, "selection input")
+    arch = _cubin_arch(cubin)
     _reject_ptx(cubin, "selection input")
     source = open_source_package(str(source_path), offline=True)
     program = Pi05SourceFrontend().import_program(source).program
@@ -294,21 +310,22 @@ def select_source_algorithms(source_path, *, cubin_path, selector_path, output, 
         from .linear_precision import bf16_large_linears as transform_precision
         program, _ = transform_precision(program)
     inventory = build_lowering_inventory(program)
-    problems = sorted({CublasLtLinearProblem.from_inventory(x, target_arch=CudaArch.SM120)
+    problems = sorted({CublasLtLinearProblem.from_inventory(x, target_arch=arch)
         for x in inventory.ops if x.opcode == "linear"}, key=lambda p: (int(p.dtype), p.m, p.n, p.k))
     patch_problems = set()
     for x in inventory.ops:
         if x.opcode == "conv2d":
-            PatchProjectionProblem.from_inventory(x, target_arch=CudaArch.SM120)
+            PatchProjectionProblem.from_inventory(x, target_arch=arch)
             weight = x.input_types[1].shape
-            patch_problems.add(CublasLtLinearProblem(CudaArch.SM120, CublasLtDType.F32,
+            patch_problems.add(CublasLtLinearProblem(arch, CublasLtDType.F32,
                 math.prod(x.output_types[0].shape[2:]), weight[0], math.prod(weight[1:])))
     if not problems or len(patch_problems) != 1:
         raise ValidationError("source does not have a supported linear/patch selection inventory")
     patch_problem = next(iter(patch_problems))
     module_sha = hashlib.sha256(cubin).hexdigest()
-    attention = [RoundedAttentionPayload(CudaArch.SM120, variant, len(cubin), module_sha,
-        120803, (0,) * 9, (0,) * 9, 4 if grouped_softmax and variant==1 else 1) for variant in (1, 2, 4)]
+    # Placeholder version/algorithms only shape the requests; the probe fills both.
+    attention = [RoundedAttentionPayload(arch, variant, len(cubin), module_sha,
+        1, (0,) * 9, (0,) * 9, 4 if grouped_softmax and variant==1 else 1) for variant in (1, 2, 4)]
     computes = [2 if x.dtype == CublasLtDType.F32 else 1 for x in problems] + [1]
     all_linear = problems + [patch_problem]
     requests = [linear_request(p, compute, workspace_limit) for p, compute in zip(all_linear, computes)]
@@ -330,14 +347,16 @@ def select_source_algorithms(source_path, *, cubin_path, selector_path, output, 
         probe = json.loads(run.stdout)
     except ValueError as exc:
         raise ValidationError("selection helper returned invalid JSON") from exc
-    results = checked_results(probe, requests, benchmark=benchmark_small_gemm, prefill=benchmark_prefill_gemm, tiles=benchmark_prefill_tiles)
-    linear = [CublasLtLinearPayload(p, 120803, result[0], result[1], 256, 256, 256, 256, 256, compute)
+    results = checked_results(probe, requests, benchmark=benchmark_small_gemm, prefill=benchmark_prefill_gemm,
+                              tiles=benchmark_prefill_tiles, expected_arch=int(arch))
+    version = probe["cublaslt_version"]
+    linear = [CublasLtLinearPayload(p, version, result[0], result[1], 256, 256, 256, 256, 256, compute)
         for p, compute, result in zip(all_linear, computes, results)]
     offset = len(all_linear)
     def config(index):
         return tuple(probe["results"][index]["algorithm"])
-    attention = [RoundedAttentionPayload(CudaArch.SM120, p.variant, len(cubin), module_sha,
-        120803, config(offset + i * 2), config(offset + i * 2 + 1),p.softmax_warps) for i, p in enumerate(attention)]
+    attention = [RoundedAttentionPayload(arch, p.variant, len(cubin), module_sha,
+        version, config(offset + i * 2), config(offset + i * 2 + 1),p.softmax_warps) for i, p in enumerate(attention)]
     selection = {"schema": "aginfer.fixed-algorithms.v1", "linear": [p.to_bytes().hex() for p in linear[:-1]],
         "patch": linear[-1].to_bytes().hex(), "attention": [p.to_bytes().hex() for p in attention]}
     report = {"schema": "aginfer.offline-selection.v1", "policy": policy, "compiler": compiler_identity(),

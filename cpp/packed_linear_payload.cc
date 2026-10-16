@@ -1,4 +1,5 @@
 #include "packed_linear_payload.h"
+#include "target_arch.h"
 #include <algorithm>
 #include <cstring>
 namespace aginfer::internal {
@@ -16,7 +17,7 @@ Status ParsePackedLinearPayload(const std::uint8_t* d,std::size_t n,PackedLinear
   PackedLinearPayloadView p;p.batch=d[12];p.direct_io=d[10]==1;
   auto s=ParseCublasLtLinearPayload(d+64,192,&p.linear);if(!s.ok())return s;
   const auto& l=p.linear;
-  if(l.target_arch!=120 || l.m%p.batch || l.m/p.batch<1 || l.m/p.batch>2048 || l.m>8192
+  if(!IsAotArch(l.target_arch) || l.m%p.batch || l.m/p.batch<1 || l.m/p.batch>2048 || l.m>8192
       || l.n>32768 || l.k>32768 || l.workspace_bytes>64ULL*1024*1024
       || std::max({l.x_alignment,l.weight_alignment,l.bias_alignment,l.output_alignment,l.workspace_alignment})>256
       || U64(d+16)!=l.m/p.batch)return bad();

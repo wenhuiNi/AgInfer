@@ -1,4 +1,5 @@
 #include "rms_norm_payload.h"
+#include "target_arch.h"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +11,6 @@ namespace {
 
 constexpr std::array<std::uint8_t, 8> kMagic{
     'A', 'I', 'R', 'M', 'S', '1', 0, 0};
-constexpr std::uint32_t kTargetArch = 120;
 constexpr std::uint32_t kF32 = 1;
 constexpr std::uint32_t kBf16 = 2;
 constexpr std::uint32_t kRowMajor = 1;
@@ -94,7 +94,7 @@ Status ParseRmsNormPayload(const std::uint8_t* data, std::size_t size,
   }
   if (ReadU16(data + 8) != kRmsNormSchemaMajor ||
       ReadU16(data + 10) > kRmsNormSchemaMinor ||
-      ReadU32(data + 12) != kTargetArch || ReadU32(data + 24) != kF32 ||
+      !IsAotArch(ReadU32(data + 12)) || ReadU32(data + 24) != kF32 ||
       ReadU32(data + 32) != kRowMajor || ReadU32(data + 36) != kBatch ||
       ReadU32(data + 52) != 1 || ReadU32(data + 56) != 1 ||
       ReadU32(data + 60) != kBlockX || ReadU32(data + 64) != kBlockY ||
@@ -109,7 +109,7 @@ Status ParseRmsNormPayload(const std::uint8_t* data, std::size_t size,
   }
 
   RmsNormPayloadView parsed;
-  parsed.target_arch = kTargetArch;
+  parsed.target_arch = ReadU32(data + 12);
   parsed.variant = static_cast<RmsNormVariant>(ReadU32(data + 16));
   parsed.rows = ReadU32(data + 40);
   parsed.width = ReadU32(data + 44);

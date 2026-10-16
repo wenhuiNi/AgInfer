@@ -1,4 +1,5 @@
 #include "adaptive_rms_norm_payload.h"
+#include "target_arch.h"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +11,6 @@ namespace {
 
 constexpr std::array<std::uint8_t, 8> kMagic{
     'A', 'I', 'A', 'R', 'M', '1', 0, 0};
-constexpr std::uint32_t kTargetArch = 120;
 constexpr std::uint32_t kVariant = 1;
 constexpr std::uint32_t kF32 = 1;
 constexpr std::uint32_t kBf16 = 2;
@@ -75,7 +75,7 @@ Status ParseAdaptiveRmsNormPayload(const std::uint8_t* data, std::size_t size,
   }
   if (ReadU16(data + 8) != kAdaptiveRmsNormSchemaMajor ||
       ReadU16(data + 10) > kAdaptiveRmsNormSchemaMinor ||
-      ReadU32(data + 12) != kTargetArch || ReadU32(data + 16) != kVariant ||
+      !IsAotArch(ReadU32(data + 12)) || ReadU32(data + 16) != kVariant ||
       ReadU32(data + 20) != kBf16 || ReadU32(data + 24) != kF32 ||
       ReadU32(data + 28) != kBf16 || ReadU32(data + 32) != kBf16 ||
       ReadU32(data + 36) != kRowMajor || ReadU32(data + 40) != kBatch ||
@@ -103,7 +103,7 @@ Status ParseAdaptiveRmsNormPayload(const std::uint8_t* data, std::size_t size,
   }
 
   AdaptiveRmsNormPayloadView parsed;
-  parsed.target_arch = kTargetArch;
+  parsed.target_arch = ReadU32(data + 12);
   parsed.rows = kRows;
   parsed.width = kWidth;
   parsed.modulation_width = kModulationWidth;

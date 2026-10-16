@@ -204,11 +204,13 @@ int main(int argc, char** argv) {
     cudaDeviceProp prop{};
     Require(cudaGetDevice(&device) == cudaSuccess && cudaGetDeviceProperties(&prop, device) == cudaSuccess &&
             cudaDriverGetVersion(&driver) == cudaSuccess, "CUDA device unavailable");
-    Require(prop.major * 10 + prop.minor == 120 && cublasLtGetVersion() == 120803,
-            "selector requires exact SM120 and cuBLASLt 120803");
+    const int arch = prop.major * 10 + prop.minor;
+    // The probe records the exact device and library; the compiler pins both
+    // into every payload and the runtime refuses any other cuBLASLt version.
+    Require(arch == 89 || arch == 120, "selector requires a delivered SM89 or SM120 device");
     std::ostringstream out;
     out << "{\"schema\":\"aginfer.lt-selection-probe.v" << (tiles ? 4 : prefill ? 3 : benchmark ? 2 : 1)
-        << "\",\"arch\":120,\"cublaslt_version\":120803,"
+        << "\",\"arch\":" << arch << ",\"cublaslt_version\":" << cublasLtGetVersion() << ","
         << "\"cuda_driver_version\":" << driver << ",\"results\":[";
     for (std::size_t i = 0; i < requests.size(); ++i) {
       try { out << (i ? "," : "") << Select(requests[i], benchmark, prefill, tiles); }

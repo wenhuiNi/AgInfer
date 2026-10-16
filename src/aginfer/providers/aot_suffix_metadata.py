@@ -21,7 +21,7 @@ from ..lowering.inventory import (
 )
 from ..lowering.memory import MemoryPlan
 from ..lowering.schedule import ExecutionSchedule, ScheduledOp, ValueStorage, dump_execution_schedule
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 
 SUFFIX_METADATA_PAYLOAD_MAGIC = b"AISMD1\0\0"
@@ -50,8 +50,8 @@ class SuffixMetadataProblem:
     target_arch: CudaArch
 
     def __post_init__(self) -> None:
-        if self.target_arch != CudaArch.SM120:
-            raise ValidationError("suffix metadata exact variant requires SM120")
+        if self.target_arch not in AOT_ARCHES:
+            raise ValidationError("suffix metadata exact variant requires a delivered AOT architecture")
 
     @classmethod
     def from_inventory(cls, item: InventoryOp, *, target_arch: CudaArch) -> "SuffixMetadataProblem":

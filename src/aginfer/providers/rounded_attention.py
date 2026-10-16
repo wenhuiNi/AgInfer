@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import struct
 from ..errors import FormatError, ValidationError
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 ROUNDED_ATTENTION_PROVIDER_ID = 5
 ROUNDED_ATTENTION_PAYLOAD = struct.Struct('<8sHH7IQ32s48s')
@@ -25,8 +25,8 @@ class RoundedAttentionPayload:
         if (type(self.softmax_warps) is not int or self.softmax_warps not in (1,4)
                 or (self.softmax_warps==4 and (not self.cublaslt_version or self.variant not in (1,2)))):
             raise ValidationError('grouped softmax requires materialized BF16 attention')
-        if not isinstance(self.target_arch,CudaArch) or self.target_arch != CudaArch.SM120 or type(self.variant) is not int or self.variant not in (1,2,3,4) or (self.variant>=3 and not self.cublaslt_version):
-            raise ValidationError('rounded attention requires a delivered SM120 variant')
+        if not isinstance(self.target_arch,CudaArch) or self.target_arch not in AOT_ARCHES or type(self.variant) is not int or self.variant not in (1,2,3,4) or (self.variant>=3 and not self.cublaslt_version):
+            raise ValidationError('rounded attention requires a delivered AOT architecture variant')
         if type(self.module_bytes) is not int or not 0 < self.module_bytes < 2**64:
             raise ValidationError('rounded attention module size is invalid')
         if not isinstance(self.module_sha256,str) or len(self.module_sha256)!=64 or any(c not in '0123456789abcdef' for c in self.module_sha256) or not any(c!='0' for c in self.module_sha256):

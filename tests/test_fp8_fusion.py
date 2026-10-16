@@ -28,7 +28,7 @@ class Fp8FusionTests(unittest.TestCase):
     def lower(self, p):
         schedule = build_execution_schedule(p)
         lowered = dict(fp8=lower_fp8(schedule,target_arch=CudaArch.SM120),
-                       gelu_mul=lower_gelu_mul(schedule,64000,'6'*64,packed=True))
+                       gelu_mul=lower_gelu_mul(schedule,64000,'6'*64, target_arch=CudaArch.SM120,packed=True))
         fuse_fp8_gelu_mul(schedule,lowered)
         return schedule,lowered
 

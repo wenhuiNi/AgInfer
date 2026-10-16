@@ -23,7 +23,7 @@ Status PrepareCompactGate(std::span<const std::uint8_t> payload,std::span<const 
   const int count=p.fused?6:(p.norm?3:4);
   const int first_output=p.fused?4:count-1;
   auto span_bytes=[&](int i){return (i==1 || (p.fused && i==3))?12288U:102400U;};
-  if(module.arch!=120 || module.bytes!=p.module_bytes || module.sha256!=p.module_sha256
+  if(module.arch!=p.target_arch || module.bytes!=p.module_bytes || module.sha256!=p.module_sha256
       || !module.driver || !module.module || b.size()!=static_cast<std::size_t>(count))return bad();
   for(int i=0;i<count;++i) {
     const auto bytes=span_bytes(i);

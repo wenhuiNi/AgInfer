@@ -136,7 +136,7 @@ class AotVisionAttentionProviderTests(unittest.TestCase):
                 dataclasses.replace(item, attributes=item.attributes[:-1]),
                 target_arch=CudaArch.SM120,
             )
-        with self.assertRaisesRegex(ValidationError, "requires SM120"):
+        with self.assertRaisesRegex(ValidationError, "delivered AOT architecture"):
             VisionAttentionProblem.from_inventory(item, target_arch=CudaArch.SM110)
 
     def test_payload_is_fixed_and_fail_closed(self) -> None:

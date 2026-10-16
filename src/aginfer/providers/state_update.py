@@ -4,7 +4,7 @@ import hashlib
 import math
 import struct
 from ..errors import FormatError, ValidationError
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 from ..lowering.capability import ProviderCapability
 from ..lowering.inventory import LoweringKind
 from ..lowering.command import CommandOperand, CommandTag, OperandAccess, ProviderCommand
@@ -21,7 +21,7 @@ class StateUpdateProblem:
     offset: int
 
     def __post_init__(self):
-        if (self.target_arch != CudaArch.SM120 or any(type(x) is not int for x in (self.total, self.count, self.offset))
+        if (self.target_arch not in AOT_ARCHES or any(type(x) is not int for x in (self.total, self.count, self.offset))
                 or not 0 < self.count <= self.total <= 2**30 or self.offset < 0
                 or self.offset + self.count > self.total or any(x % 8 for x in (self.total, self.count, self.offset))):
             raise ValidationError('state update outside vectorized BF16 bounds')
@@ -57,7 +57,7 @@ class StateUpdatePayload:
             raise FormatError('invalid state update payload') from e
 
 
-def lower_state_updates(schedule, module_bytes, module_sha256):
+def lower_state_updates(schedule, module_bytes, module_sha256, *, target_arch):
     states = dict(schedule.states)
     updates = [op for op in schedule.ops if op.opcode == 'state_update']
     if len(updates) % 2:
@@ -78,7 +78,7 @@ def lower_state_updates(schedule, module_bytes, module_sha256):
                     or s.dtype != t.dtype or s.device != t.device or s.layout != t.layout
                     or math.prod(t.shape[:axis]) != 1):
                 raise ValidationError('state update is not one contiguous BF16 segment')
-            problems.append(StateUpdateProblem(CudaArch.SM120, math.prod(t.shape), math.prod(s.shape),
+            problems.append(StateUpdateProblem(target_arch, math.prod(t.shape), math.prod(s.shape),
                                                start * math.prod(t.shape[axis + 1:])))
             targets.append(target)
             sources.append(source)
@@ -86,7 +86,7 @@ def lower_state_updates(schedule, module_bytes, module_sha256):
             raise ValidationError('paired state update shape/target mismatch')
         payload = StateUpdatePayload(problems[0], module_bytes, module_sha256).to_bytes()
         cap = ProviderCapability(2, 1, 0, 'aginfer-aot-cuda=1', 'aginfer.state_update.bf16.pair.v1',
-            hashlib.sha256(payload).hexdigest(), CudaArch.SM120, LoweringKind.MEMORY,
+            hashlib.sha256(payload).hexdigest(), target_arch, LoweringKind.MEMORY,
             'state_update', tuple(schedule.values[i].type for i in sources),
             tuple(schedule.values[i].type for i in targets),
             (('count', problems[0].count), ('offset', problems[0].offset)), False, 0)

@@ -142,7 +142,7 @@ class AotTimeEmbeddingProviderTests(unittest.TestCase):
                     build_lowering_inventory(changed).ops[0],
                     target_arch=CudaArch.SM120,
                 )
-        with self.assertRaisesRegex(ValidationError, "requires SM120"):
+        with self.assertRaisesRegex(ValidationError, "delivered AOT architecture"):
             TimeEmbeddingProblem.from_inventory(
                 inventory.ops[0], target_arch=CudaArch.SM110
             )

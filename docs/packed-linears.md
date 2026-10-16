@@ -37,7 +37,7 @@ is not valid. Compute mode and library version must match the original form.
 The build receipt stores payloads and group count with `model_validation:
 "not_run"`; model evidence is separate.
 
-The envelope is SM120, F32/BF16, batch 2..8, per-input M 1..2048, total M
+The envelope is SM89 or SM120, F32/BF16, batch 2..8, per-input M 1..2048, total M
 at most 8192, N/K at most 32768, inner alignment at most 256 bytes, inner
 workspace at most 64 MiB and padded packed tensors at most 256 MiB. A shape
 inside those bounds still needs a valid exact cuBLASLt algorithm. This is not

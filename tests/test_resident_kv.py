@@ -97,7 +97,7 @@ class ResidentKvTests(unittest.TestCase):
     def test_pair_lowering_payload_and_full_state_lifetime(self):
         p=make_kv_resident(fixture()).program
         s=build_execution_schedule(p); memory=build_memory_plan(s)
-        lowered=lower_state_updates(s,64000,'6'*64)
+        lowered=lower_state_updates(s,64000,'6'*64, target_arch=CudaArch.SM120)
         self.assertEqual(len(lowered.commands),2)
         self.assertEqual(len(placements_from_partial_lowering(s,lowered)),2)
         payloads=[decode_command_payload(item.command) for item in lowered.commands]

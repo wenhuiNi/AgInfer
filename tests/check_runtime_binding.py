@@ -17,6 +17,14 @@ from aginfer.runtime import DType, Location, PortKind, Runtime, RuntimeStatusErr
 
 runner, good, bad = sys.argv[1:4]
 cudart = ctypes.CDLL("libcudart.so.12")
+_p, _sz, _i = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int
+for _name, _args in {"cudaMalloc": [ctypes.POINTER(_p), _sz], "cudaFree": [_p],
+                     "cudaMemcpy": [_p, _p, _sz, _i], "cudaStreamCreateWithFlags": [ctypes.POINTER(_p), ctypes.c_uint],
+                     "cudaStreamSynchronize": [_p], "cudaStreamDestroy": [_p],
+                     "cudaEventCreate": [ctypes.POINTER(_p)], "cudaEventRecord": [_p, _p],
+                     "cudaEventSynchronize": [_p],
+                     "cudaEventElapsedTime": [ctypes.POINTER(ctypes.c_float), _p, _p]}.items():
+    getattr(cudart, _name).argtypes = _args
 H2D, D2H = 1, 2
 
 

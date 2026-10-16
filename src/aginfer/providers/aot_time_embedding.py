@@ -21,7 +21,7 @@ from ..lowering.inventory import (
 )
 from ..lowering.memory import MemoryPlan
 from ..lowering.schedule import ExecutionSchedule, dump_execution_schedule
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 
 TIME_EMBEDDING_PAYLOAD_MAGIC = b"AITEM1\0\0"
@@ -42,8 +42,8 @@ class TimeEmbeddingProblem:
     target_arch: CudaArch
 
     def __post_init__(self) -> None:
-        if self.target_arch != CudaArch.SM120:
-            raise ValidationError("time embedding exact variant requires SM120")
+        if self.target_arch not in AOT_ARCHES:
+            raise ValidationError("time embedding exact variant requires a delivered AOT architecture")
 
     @classmethod
     def from_inventory(

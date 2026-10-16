@@ -1,4 +1,5 @@
 #include "rope_payload.h"
+#include "target_arch.h"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +11,6 @@ namespace {
 
 constexpr std::array<std::uint8_t, 8> kMagic{
     'A', 'I', 'R', 'O', 'P', '1', 0, 0};
-constexpr std::uint32_t kTargetArch = 120;
 constexpr std::uint32_t kBf16 = 2;
 constexpr std::uint32_t kI32 = 3;
 constexpr std::uint32_t kBshd = 2;
@@ -111,7 +111,7 @@ Status ParseRopePayload(const std::uint8_t* data, std::size_t size,
   }
   if (ReadU16(data + 8) != kRopeSchemaMajor ||
       ReadU16(data + 10) > kRopeSchemaMinor ||
-      ReadU32(data + 12) != kTargetArch || ReadU32(data + 20) != kBf16 ||
+      !IsAotArch(ReadU32(data + 12)) || ReadU32(data + 20) != kBf16 ||
       ReadU32(data + 24) != kI32 || ReadU32(data + 28) != kBf16 ||
       ReadU32(data + 32) != kBshd || ReadU32(data + 36) != kBhsd ||
       ReadU32(data + 40) != kBatch || ReadU32(data + 52) != kHeadDim ||
@@ -131,7 +131,7 @@ Status ParseRopePayload(const std::uint8_t* data, std::size_t size,
   }
 
   RopePayloadView parsed;
-  parsed.target_arch = kTargetArch;
+  parsed.target_arch = ReadU32(data + 12);
   parsed.variant = static_cast<RopeVariant>(ReadU32(data + 16));
   parsed.heads = ReadU32(data + 44);
   parsed.sequence = ReadU32(data + 48);

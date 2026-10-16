@@ -26,7 +26,7 @@ from ..lowering.schedule import (
     ValueStorage,
     dump_execution_schedule,
 )
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 
 PREFIX_INPUT_PAYLOAD_MAGIC = b"AIPIA1\0\0"
@@ -60,8 +60,8 @@ class PrefixInputProblem:
     target_arch: CudaArch
 
     def __post_init__(self) -> None:
-        if self.target_arch != CudaArch.SM120:
-            raise ValidationError("prefix input exact variant requires SM120")
+        if self.target_arch not in AOT_ARCHES:
+            raise ValidationError("prefix input exact variant requires a delivered AOT architecture")
 
     @classmethod
     def from_inventory(

@@ -30,7 +30,7 @@ class RoundedMulAddTests(unittest.TestCase):
         for shape in ((37,), (1,50,1024)):
             for reverse in (True,False):
                 s=build_execution_schedule(program(reverse=reverse,shape=shape))
-                result=lower_rounded_mul_add(s,64000,'6'*64)
+                result=lower_rounded_mul_add(s,64000,'6'*64, target_arch=CudaArch.SM120)
                 self.assertEqual(len(result.commands),1)
                 c=result.commands[0]
                 self.assertEqual(c.fused_execution_indices,(0,1));self.assertEqual(len(c.command.operands),4)
@@ -43,11 +43,11 @@ class RoundedMulAddTests(unittest.TestCase):
 
     def test_refusals_and_unique_ownership(self):
         for kwargs in ({'exported':True},{'shared':True},{'dtype':DType.F32},{'shape':(1<<27,)}):
-            self.assertFalse(lower_rounded_mul_add(build_execution_schedule(program(**kwargs)),1,'1'*64).commands)
+            self.assertFalse(lower_rounded_mul_add(build_execution_schedule(program(**kwargs)),1,'1'*64, target_arch=CudaArch.SM120).commands)
         s=build_execution_schedule(program())
-        self.assertFalse(lower_rounded_mul_add(s,1,'1'*64,excluded=(0,)).commands)
-        self.assertFalse(lower_rounded_mul_add(s,1,'1'*64,excluded=(1,)).commands)
-        self.assertEqual(len(lower_rounded_mul_add(build_execution_schedule(program(two=True)),1,'1'*64).commands),1)
+        self.assertFalse(lower_rounded_mul_add(s,1,'1'*64, target_arch=CudaArch.SM120,excluded=(0,)).commands)
+        self.assertFalse(lower_rounded_mul_add(s,1,'1'*64, target_arch=CudaArch.SM120,excluded=(1,)).commands)
+        self.assertEqual(len(lower_rounded_mul_add(build_execution_schedule(program(two=True)),1,'1'*64, target_arch=CudaArch.SM120).commands),1)
 
     def test_payload_roundtrip_refuses_corruption(self):
         p=RoundedMulAddPayload(RoundedMulAddProblem(CudaArch.SM120,51200),64000,'6'*64)

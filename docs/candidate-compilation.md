@@ -4,7 +4,8 @@
 lowering, plans command-order storage, packs referenced weights, and writes one
 candidate AIM. It does not accept an executable plan or copy commands from an
 existing AIM. The only source frontend currently exposed here is the fixed
-PI0.5 tensor-input profile on SM120. This is not a general model-support or
+PI0.5 tensor-input profile on SM89 or SM120. The target comes from the CUBIN
+kernel build record; fixed algorithms must name the same target. This is not a general model-support or
 production-release claim.
 
 ## Build and compile
@@ -14,16 +15,16 @@ dependency for the compiler and kernel provenance record, not a deployment
 dependency:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DAGINFER_CUDA_ARCH=120
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DAGINFER_CUDA_ARCH=89
 cmake --build build -j
 PYTHONPATH=src python3 -m aginfer.cli select-algorithms CHECKPOINT_DIRECTORY \
-  --cubin build/kernels/aginfer-aot-sm120.cubin \
+  --cubin build/kernels/aginfer-aot-sm89.cubin \
   --selector build/aginfer_cublaslt_select \
   --output fixed-algorithms.json --report selection.json
 PYTHONPATH=src python3 -m aginfer.cli compile CHECKPOINT_DIRECTORY \
   --frontend pi05 \
-  --cubin build/kernels/aginfer-aot-sm120.cubin \
-  --kernel-build-record build/kernels/aginfer-aot-sm120.cubin.build.json \
+  --cubin build/kernels/aginfer-aot-sm89.cubin \
+  --kernel-build-record build/kernels/aginfer-aot-sm89.cubin.build.json \
   --algorithms fixed-algorithms.json --selection-report selection.json --output model.aim
 PYTHONPATH=src python3 -m aginfer.cli verify model.aim --require-build-record
 PYTHONPATH=src python3 -m aginfer.cli inspect model.aim
@@ -125,8 +126,9 @@ and interleaved BSHD output. `--workspace-limit BYTES` explicitly changes the
 linear/patch budget (0..64 MiB); it is recorded in every request. A different
 budget may select a different reduction algorithm and change numerical outputs,
 so it requires new model validation, not just a successful AlgoCheck.
-Selection requires an SM120 device and cuBLASLt
-120803. `AGINFER_BUILD_COMPILER_TOOLS=OFF` omits the helper from CUDA builds; it
+Selection requires an SM89 or SM120 device matching the CUBIN. The probe
+records the device's cuBLASLt version; every selected payload pins it and the
+runtime refuses any other version. `AGINFER_BUILD_COMPILER_TOOLS=OFF` omits the helper from CUDA builds; it
 is never linked into `aginfer_runtime` and is not needed at deployment.
 
 The two output paths must be distinct, new files in existing directories.
@@ -160,7 +162,7 @@ in the imported program, with no missing or extra problems. `patch` describes
 the patch-projection GEMM; its boundary is checked by `PatchProjectionPayload`.
 Attention variants cover BF16 denoise, BF16 prefix and FP32 vision respectively.
 They bind the exact CUBIN hash/size; changing the module requires new selections
-and new validation. The current selection envelope requires cuBLASLt 120803.
+and new validation. All payloads in one file must share one target and cuBLASLt version.
 Algorithm IDs alone are insufficient: full configuration, compute mode,
 alignment and workspace are encoded by the strict public payload classes.
 No algorithm is selected, tuned or changed by the runtime.

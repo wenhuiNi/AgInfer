@@ -1,4 +1,5 @@
 #include "suffix_metadata_payload.h"
+#include "target_arch.h"
 
 #include <algorithm>
 #include <array>
@@ -44,7 +45,7 @@ Status ParseSuffixMetadataPayload(const std::uint8_t* data, std::size_t size,
     return Error("suffix metadata payload must have its fixed size");
   }
   if (!std::equal(kMagic.begin(), kMagic.end(), data) || U16(data + 8) != 1 ||
-      U16(data + 10) != 0 || U32(data + 12) != 120 || U32(data + 16) != 1 ||
+      U16(data + 10) != 0 || !IsAotArch(U32(data + 12)) || U32(data + 16) != 1 ||
       U32(data + 20) != 5 || U32(data + 24) != 5 || U32(data + 28) != 3 ||
       U32(data + 32) != 1 || U32(data + 36) != 1 || U32(data + 40) != 1 ||
       U32(data + 44) != 1 || U32(data + 48) != 968 || U32(data + 52) != 50 ||
@@ -61,7 +62,7 @@ Status ParseSuffixMetadataPayload(const std::uint8_t* data, std::size_t size,
     return Error("suffix metadata payload is outside the delivered exact variant");
   }
   SuffixMetadataPayloadView parsed;
-  parsed.target_arch = 120;
+  parsed.target_arch = U32(data + 12);
   parsed.grid = {199, 1, 1};
   parsed.block = {256, 1, 1};
   parsed.pad_alignment = 1;

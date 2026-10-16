@@ -22,7 +22,7 @@ from ..lowering.inventory import (
 )
 from ..lowering.memory import MemoryPlan
 from ..lowering.schedule import ExecutionSchedule, ScheduledOp, dump_execution_schedule
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 
 ROPE_PAYLOAD_MAGIC = b"AIROP1\0\0"
@@ -66,8 +66,8 @@ class RopeProblem:
     variant: RopeVariant
 
     def __post_init__(self) -> None:
-        if self.target_arch != CudaArch.SM120:
-            raise ValidationError("AOT RoPE exact variants require SM120")
+        if self.target_arch not in AOT_ARCHES:
+            raise ValidationError("AOT RoPE exact variants require a delivered AOT architecture")
         if not isinstance(self.variant, RopeVariant):
             raise ValidationError("AOT RoPE variant is invalid")
 

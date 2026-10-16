@@ -21,7 +21,7 @@ from ..lowering.inventory import (
 )
 from ..lowering.memory import MemoryPlan
 from ..lowering.schedule import ExecutionSchedule, ScheduledOp, dump_execution_schedule
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 
 FLASHINFER_ATTENTION_PAYLOAD_MAGIC = b"AIFIAT1\0"
@@ -65,8 +65,8 @@ class FlashInferAttentionProblem:
     target_arch: CudaArch
 
     def __post_init__(self) -> None:
-        if self.target_arch != CudaArch.SM120:
-            raise ValidationError("FlashInfer attention exact variant requires SM120")
+        if self.target_arch not in AOT_ARCHES:
+            raise ValidationError("FlashInfer attention exact variant requires a delivered AOT architecture")
 
     @classmethod
     def from_inventory(
@@ -122,8 +122,8 @@ class FlashInferPrefixAttentionProblem:
     target_arch: CudaArch
 
     def __post_init__(self) -> None:
-        if self.target_arch != CudaArch.SM120:
-            raise ValidationError("FlashInfer prefix attention exact variant requires SM120")
+        if self.target_arch not in AOT_ARCHES:
+            raise ValidationError("FlashInfer prefix attention exact variant requires a delivered AOT architecture")
 
     @classmethod
     def from_inventory(

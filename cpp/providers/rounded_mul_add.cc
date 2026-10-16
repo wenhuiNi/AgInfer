@@ -24,7 +24,7 @@ Status PrepareRoundedMulAdd(std::span<const std::uint8_t> payload, std::span<con
   RoundedMulAddPayloadView p;
   auto status=ParseRoundedMulAddPayload(payload.data(),payload.size(),&p);
   if(!status.ok())return status;
-  if(module.arch!=120 || module.bytes!=p.module_bytes || module.sha256!=p.module_sha256
+  if(module.arch!=p.target_arch || module.bytes!=p.module_bytes || module.sha256!=p.module_sha256
       || !module.driver || !module.module || b.size()!=4)return bad();
   auto bytes=p.numel*2;
   for(int i=0;i<4;++i) {

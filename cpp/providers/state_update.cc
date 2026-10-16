@@ -20,7 +20,7 @@ Status PrepareStateUpdate(std::span<const std::uint8_t> payload,std::span<const 
   if(!out)return bad();
   StateUpdatePayloadView p;auto status=ParseStateUpdatePayload(payload.data(),payload.size(),&p);
   if(!status.ok())return status;
-  if(module.arch!=120||module.bytes!=p.module_bytes||module.sha256!=p.module_sha256
+  if(module.arch!=p.target_arch||module.bytes!=p.module_bytes||module.sha256!=p.module_sha256
       ||!module.driver||!module.module||b.size()!=4)return bad();
   for(int i=0;i<4;++i) {
     const auto bytes=(i<2?p.count:p.total)*2;

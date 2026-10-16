@@ -219,7 +219,7 @@ class AotKvPackProviderTests(unittest.TestCase):
                 schedule, inventory, memory, _receipt(), target_arch=CudaArch.SM120
             )
         anchor = next(item for item in inventory.ops if item.opcode == "concat")
-        with self.assertRaisesRegex(ValidationError, "requires SM120"):
+        with self.assertRaisesRegex(ValidationError, "delivered AOT architecture"):
             KvPackProblem.from_inventory(anchor, target_arch=CudaArch.SM110)
 
 

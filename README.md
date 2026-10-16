@@ -51,36 +51,36 @@ The code currently provides:
 - an exact SM120 FlashInfer FA2 command for the PI0.5-style BF16 GQA prefix
   attention region, consuming the shared 1-D pad mask, preserving finite-mask
   fully-masked-row semantics, and fusing four mask operations plus BSHD output;
-- an exact SM120 built-in AOT command for the PI0.5-style F32 vision-attention
+- an exact SM89/SM120 built-in AOT command for the PI0.5-style F32 vision-attention
   region, fusing its input/output transposes and scalar-mask broadcast;
-- an exact SM120 built-in AOT affine LayerNorm command for the F32
+- an exact SM89/SM120 built-in AOT affine LayerNorm command for the F32
   `[1,256,1152]` vision boundary;
-- exact SM120 built-in AOT RMSNorm commands for the F32 `[1,50,1024]` and
+- exact SM89/SM120 built-in AOT RMSNorm commands for the F32 `[1,50,1024]` and
   BF16-activation/F32-weight `[1,968,2048]` boundaries;
-- an exact SM120 fused adaptive RMSNorm command for BF16 `[1,50,1024]`
+- an exact SM89/SM120 fused adaptive RMSNorm command for BF16 `[1,50,1024]`
   hidden state plus F32 `[1,3072]` scale/shift/gate modulation, replacing the
   exclusive cast/norm/slice/broadcast/pointwise chain with one launch;
-- an exact SM120 denoise KV-pack command that joins prefix/current BF16 K/V and
+- an exact SM89/SM120 denoise KV-pack command that joins prefix/current BF16 K/V and
   absorbs the one-head BSHD-to-BHSD V transpose in one launch;
-- an exact SM120 prefix KV state-store command that writes both persistent
+- an exact SM89/SM120 prefix KV state-store command that writes both persistent
   states in one launch, with singleton-axis row-major transposes proven as views;
-- an exact SM120 denoise suffix-metadata command that expands the prefix pad
+- an exact SM89/SM120 denoise suffix-metadata command that expands the prefix pad
   mask and constructs all 50 position IDs in one launch while preserving mask holes;
-- an exact SM120 prefix-input command that gathers/scales the language
+- an exact SM89/SM120 prefix-input command that gathers/scales the language
   embedding, concatenates three projected images, and constructs the shared
   pad mask and position IDs in one launch;
-- an exact SM120 patch-projection command that combines an AOT NCHW patchify
+- an exact SM89/SM120 patch-projection command that combines an AOT NCHW patchify
   transform with a locked cuBLASLt F32 projection and writes NHWC directly;
-- an exact SM120 F32 time sinusoidal-embedding command that preserves the
+- an exact SM89/SM120 F32 time sinusoidal-embedding command that preserves the
   source model's Float64 period/trigonometric semantics in one launch;
-- an exact SM120 terminal F32 action-slice command that copies columns
+- an exact SM89/SM120 terminal F32 action-slice command that copies columns
   `[0,7)` from every 32-wide row without pretending the result is an alias;
 - deterministic compile-time materialization of static BOOL/I32/F32/BF16
   literal broadcasts into a checked, content-deduplicated constant blob, plus
   zero-copy planning for broadcasts that only insert singleton axes;
-- exact SM120 built-in split-half BF16 RoPE commands for sequence lengths
+- exact SM89/SM120 built-in split-half BF16 RoPE commands for sequence lengths
   968/50 and 8/1 heads, fusing each exclusive BSHD-to-BHSD input transpose;
-- exact SM120 built-in tanh-GELU commands for the three delivered BF16/F32
+- exact SM89/SM120 built-in tanh-GELU commands for the three delivered BF16/F32
   activation shapes and an F32 SiLU command for `[1,1024]`;
 - corruption, target mismatch, tensor-contract, and launch-plan tests.
 

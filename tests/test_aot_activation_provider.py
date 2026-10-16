@@ -122,7 +122,7 @@ class AotActivationProviderTests(unittest.TestCase):
                 ),
                 target_arch=CudaArch.SM120,
             )
-        with self.assertRaisesRegex(ValidationError, "require SM120"):
+        with self.assertRaisesRegex(ValidationError, "delivered AOT architecture"):
             AotActivationProblem.from_inventory(
                 inventory.ops[0], target_arch=CudaArch.SM110
             )

@@ -8,7 +8,7 @@ from ..errors import FormatError, ValidationError
 from ..lowering.capability import ProviderCapability
 from ..lowering.command import CommandOperand, CommandTag, OperandAccess, ProviderCommand
 from ..lowering.inventory import LoweringKind
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 PAYLOAD = struct.Struct('<8sHHIQQ32s64s')
 MAGIC = b'AIMAD1\0\0'
@@ -20,8 +20,8 @@ class RoundedMulAddProblem:
     numel: int
 
     def __post_init__(self):
-        if self.target_arch != CudaArch.SM120 or type(self.numel) is not int or not 1 <= self.numel <= 1 << 26:
-            raise ValidationError('rounded multiply-add requires bounded contiguous BF16 on SM120')
+        if self.target_arch not in AOT_ARCHES or type(self.numel) is not int or not 1 <= self.numel <= 1 << 26:
+            raise ValidationError('rounded multiply-add requires bounded contiguous BF16 on a delivered AOT architecture')
 
 
 @dataclass(frozen=True)
@@ -68,7 +68,7 @@ class RoundedMulAddLowering:
     capabilities: tuple
 
 
-def lower_rounded_mul_add(schedule, module_bytes, module_sha256, *, excluded=()):
+def lower_rounded_mul_add(schedule, module_bytes, module_sha256, *, target_arch, excluded=()):
     consumers = {}
     for op in schedule.ops:
         for v in op.inputs:
@@ -94,12 +94,12 @@ def lower_rounded_mul_add(schedule, module_bytes, module_sha256, *, excluded=())
                 or any(schedule.values[v].type != t for v in (*mul.inputs, residual, *add.outputs))):
             continue
         try:
-            problem = RoundedMulAddProblem(CudaArch.SM120, math.prod(t.shape))
+            problem = RoundedMulAddProblem(target_arch, math.prod(t.shape))
         except ValidationError:
             continue
         payload = RoundedMulAddPayload(problem, module_bytes, module_sha256).to_bytes()
         cap = ProviderCapability(2, 1, 0, 'aginfer-aot-cuda=1', 'aginfer.mul_add.bf16.rounded.v1',
-            hashlib.sha256(payload).hexdigest(), CudaArch.SM120, LoweringKind.AOT_CUDA,
+            hashlib.sha256(payload).hexdigest(), target_arch, LoweringKind.AOT_CUDA,
             'mul_add', (t, t, t), (t,), (('intermediate_round', 'bf16'),), False, 0)
         command = ProviderCommand(CommandTag.CUDA_KERNEL, 2, 1, 0, cap.digest,
             tuple(CommandOperand(v, OperandAccess.READ) for v in (*mul.inputs, residual)) +

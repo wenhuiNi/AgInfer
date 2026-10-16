@@ -14,18 +14,20 @@ from ..lowering import dump_execution_schedule, dump_lowering_inventory
 from ..lowering.memory import dump_memory_plan
 from ..packed_weights import pack_command_weights
 from ..recipes import Pi05SourceFrontend
-from ..schema import CudaArch, Platform
+from ..schema import AOT_ARCHES, CudaArch, Platform
 from ..source_package import open_source_package
 
 
 def validate_kernel_record(record, cubin):
+    """Check a kernel build record against its CUBIN; returns the target arch."""
     fields = {"schema", "arch", "module", "sources", "nvcc", "flags", "contains_ptx", "build_sha256"}
     if not isinstance(record, dict) or set(record) != fields or record["schema"] != "aginfer.kernel-build.v1":
         raise ValidationError("missing or unsupported kernel build record")
     identity = {"bytes": len(cubin), "sha256": hashlib.sha256(cubin).hexdigest()}
-    if (record["module"] != identity or record["arch"] != 120
+    arch = record["arch"]
+    if (record["module"] != identity or type(arch) is not int or arch not in AOT_ARCHES
             or record["contains_ptx"] is not False
-            or record["flags"] != ["-cubin", "-arch=sm_120", "--std=c++17"]
+            or record["flags"] != ["-cubin", f"-arch=sm_{arch}", "--std=c++17"]
             or record["build_sha256"] != digest({k: v for k, v in record.items() if k != "build_sha256"})):
         raise ValidationError("kernel build record differs from the requested CUBIN/target")
     if (not isinstance(record["sources"], dict) or not record["sources"]
@@ -39,8 +41,9 @@ def validate_kernel_record(record, cubin):
                 or not isinstance(item["sha256"], str) or len(item["sha256"]) != 64
                 or any(c not in "0123456789abcdef" for c in item["sha256"])):
             raise ValidationError("invalid kernel source identity")
-    _validate_cubin(cubin, CudaArch.SM120, "compiler input")
+    _validate_cubin(cubin, CudaArch(arch), "compiler input")
     _reject_ptx(cubin, "compiler input")
+    return CudaArch(arch)
 
 
 def compile_source(source_path, *, output, cubin_path, kernel_record_path, algorithms_path,
@@ -63,9 +66,11 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
         raise ValidationError("CUBIN exceeds compilation size limit")
     cubin = cubin_path.read_bytes()
     kernel_record = read_json(kernel_record_path)
-    validate_kernel_record(kernel_record, cubin)
+    arch = validate_kernel_record(kernel_record, cubin)
     selection = read_json(algorithms_path)
     algorithms = FixedAlgorithms.from_dict(selection)
+    if algorithms.target_arch != arch:
+        raise ValidationError("fixed algorithms target a different architecture than the CUBIN")
     packed_linears = ()
     if packed_linears_path is not None:
         from .packed_linears import read_packed_algorithms
@@ -190,7 +195,7 @@ def compile_source(source_path, *, output, cubin_path, kernel_record_path, algor
             tensors={"count": len(schedule.values)},
             compatibility=Compatibility(cuda_driver_min=13000, cuda_runtime_min=12080,
                 cuda_runtime_max=12999, providers=(ProviderRequirement(1, 12, 12),)),
-            variants=(FileVariantPayload(CudaArch.SM120, frozen_cubin, weights.path, plan_path),))
+            variants=(FileVariantPayload(arch, frozen_cubin, weights.path, plan_path),))
     return {"status": "compiled_candidate", "build_sha256": manifest["build_sha256"],
         "aim_checksum": info.file_sha256, "file": file_identity(output),
         "commands": len(commands.commands), "capabilities": len(capabilities),

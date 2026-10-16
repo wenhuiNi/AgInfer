@@ -61,8 +61,12 @@ def lower_fp8(schedule, *, target_arch):
     from ..lowering.command import CommandOperand, CommandTag, OperandAccess, ProviderCommand
     from ..lowering.inventory import LoweringKind
     from ..lowering.schedule import ExecutionSchedule
-    if not isinstance(schedule, ExecutionSchedule) or target_arch != CudaArch.SM120:
-        raise ValidationError('FP8 lowering requires a schedule and exact SM120')
+    if not isinstance(schedule, ExecutionSchedule):
+        raise ValidationError('FP8 lowering requires a schedule')
+    # Block128 FP8 runs only on sm_120a; programs without FP8 ops lower anywhere.
+    if target_arch != CudaArch.SM120 and any(
+            op.opcode in ('fp8_block_quantize', 'fp8_block_gemm') for op in schedule.ops):
+        raise ValidationError('FP8 lowering requires exact SM120')
     commands, capabilities = [], {}
     for op in schedule.ops:
         if op.opcode not in ('fp8_block_quantize', 'fp8_block_gemm'):

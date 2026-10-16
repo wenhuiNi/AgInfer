@@ -18,32 +18,36 @@ from ..lowering.memory import AllocationRegion
 from ..schema import CudaArch
 
 MAGIC = b'AIQRP1\0\0'
-PROBLEM = ProjectionSplitProblem(CudaArch.SM120, 50, (2048, 256, 256))
+
+
+def _problem(arch: CudaArch) -> ProjectionSplitProblem:
+    return ProjectionSplitProblem(arch, 50, (2048, 256, 256))
 
 
 @dataclass(frozen=True)
 class QkvRopePackPayload:
     module_bytes: int
     module_sha256: str
+    target_arch: CudaArch
 
     def __post_init__(self):
-        ProjectionSplitPayload(PROBLEM, self.module_bytes, self.module_sha256)
+        ProjectionSplitPayload(self.problem, self.module_bytes, self.module_sha256)
 
     @property
     def problem(self):
-        return PROBLEM
+        return _problem(self.target_arch)
 
     def to_bytes(self):
-        return MAGIC + ProjectionSplitPayload(PROBLEM, self.module_bytes, self.module_sha256).to_bytes()[8:]
+        return MAGIC + ProjectionSplitPayload(self.problem, self.module_bytes, self.module_sha256).to_bytes()[8:]
 
     @classmethod
     def from_bytes(cls, data):
         if bytes(data[:8]) != MAGIC:
             raise FormatError('invalid QKV RoPE pack magic')
         base = ProjectionSplitPayload.from_bytes(SPLIT_MAGIC + bytes(data[8:]))
-        if base.problem != PROBLEM:
+        if base.problem != _problem(base.problem.target_arch):
             raise FormatError('QKV RoPE pack requires s50/h8+1/d256, prefix968')
-        return cls(base.module_bytes, base.module_sha256)
+        return cls(base.module_bytes, base.module_sha256, base.problem.target_arch)
 
 
 def fuse_qkv_rope_pack(schedule, memory, lowered, module_bytes, module_sha256):
@@ -97,7 +101,7 @@ def fuse_qkv_rope_pack(schedule, memory, lowered, module_bytes, module_sha256):
         if not valid(split, (R, W, W, W)):
             continue
         base = ProjectionSplitPayload.from_bytes(split.command.payload)
-        if base.problem != PROBLEM:
+        if base.problem != _problem(base.problem.target_arch):
             continue
         qs, ks = (ropes.get(root(o.value_id), ()) for o in so[1:3])
         if len(qs) != 1 or len(ks) != 1:
@@ -125,9 +129,10 @@ def fuse_qkv_rope_pack(schedule, memory, lowered, module_bytes, module_sha256):
         if allocations[root(qo[1].value_id)].region == AllocationRegion.STATE:
             continue
         operands = (so[0], qo[1], po[0], po[1], qo[2], po[4], po[5])
-        payload = QkvRopePackPayload(module_bytes, module_sha256).to_bytes()
+        arch = base.problem.target_arch
+        payload = QkvRopePackPayload(module_bytes, module_sha256, arch).to_bytes()
         cap = ProviderCapability(2, 1, 0, 'aginfer-aot-cuda=1', 'aginfer.qkv_rope_pack.bf16.v1',
-            hashlib.sha256(payload).hexdigest(), CudaArch.SM120, LoweringKind.AOT_CUDA,
+            hashlib.sha256(payload).hexdigest(), arch, LoweringKind.AOT_CUDA,
             'qkv_rope_pack', tuple(schedule.values[o.value_id].type for o in operands[:4]),
             tuple(schedule.values[o.value_id].type for o in operands[4:]),
             (('prefix_sequence', 968), ('rounding', 'bf16_products_and_sum')), False, 0)

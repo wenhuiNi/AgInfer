@@ -1,4 +1,5 @@
 #include "kv_pack_payload.h"
+#include "target_arch.h"
 
 #include <algorithm>
 #include <array>
@@ -9,7 +10,6 @@ namespace {
 
 constexpr std::array<std::uint8_t, 8> kMagic{
     'A', 'I', 'K', 'V', 'P', '1', 0, 0};
-constexpr std::uint32_t kTargetArch = 120;
 constexpr std::uint32_t kVariant = 1;
 constexpr std::uint32_t kBf16 = 2;
 constexpr std::uint32_t kBhsd = 1;
@@ -67,7 +67,7 @@ Status ParseKvPackPayload(const std::uint8_t* data, std::size_t size,
   }
   if (ReadU16(data + 8) != kKvPackSchemaMajor ||
       ReadU16(data + 10) > kKvPackSchemaMinor ||
-      ReadU32(data + 12) != kTargetArch || ReadU32(data + 16) != kVariant ||
+      !IsAotArch(ReadU32(data + 12)) || ReadU32(data + 16) != kVariant ||
       ReadU32(data + 20) != kBf16 || ReadU32(data + 24) != kBhsd ||
       ReadU32(data + 28) != kBhsd || ReadU32(data + 32) != kBshd ||
       ReadU32(data + 36) != kBhsd || ReadU32(data + 40) != kBatch ||
@@ -92,7 +92,7 @@ Status ParseKvPackPayload(const std::uint8_t* data, std::size_t size,
   }
 
   KvPackPayloadView parsed;
-  parsed.target_arch = kTargetArch;
+  parsed.target_arch = ReadU32(data + 12);
   parsed.grid = {kGridX, 1, 1};
   parsed.block = {kBlockX, 1, 1};
   parsed.alignment = kAlignment;

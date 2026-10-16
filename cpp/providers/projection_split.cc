@@ -30,7 +30,7 @@ Status PrepareProjectionSplit(std::span<const std::uint8_t> payload, std::span<c
   ProjectionSplitPayloadView p;
   auto status = ParseProjectionSplitPayload(payload.data(), payload.size(), &p);
   if (!status.ok()) return status;
-  if (module.arch != 120 || module.bytes != p.module_bytes || module.sha256 != p.module_sha256
+  if (module.arch != p.target_arch || module.bytes != p.module_bytes || module.sha256 != p.module_sha256
       || !module.driver || !module.module || b.size() != (p.rope_pack ? 7 : p.pair ? 3 : 4)) return bad();
   std::array<std::uint64_t, 7> bytes{};
   if (p.rope_pack) bytes = {256000, 200, 495616, 495616, 204800, 521216, 521216};

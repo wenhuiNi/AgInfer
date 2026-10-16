@@ -24,7 +24,7 @@ from ..lowering.schedule import (
     ValueStorage,
     dump_execution_schedule,
 )
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 
 PREFIX_KV_STORE_PAYLOAD_MAGIC = b"AIKVS1\0\0"
@@ -69,8 +69,8 @@ class PrefixKvStoreProblem:
     target_arch: CudaArch
 
     def __post_init__(self) -> None:
-        if self.target_arch != CudaArch.SM120:
-            raise ValidationError("prefix KV store exact variant requires SM120")
+        if self.target_arch not in AOT_ARCHES:
+            raise ValidationError("prefix KV store exact variant requires a delivered AOT architecture")
 
     @classmethod
     def from_inventory(

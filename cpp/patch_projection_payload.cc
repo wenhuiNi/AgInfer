@@ -1,4 +1,5 @@
 #include "patch_projection_payload.h"
+#include "target_arch.h"
 
 #include <algorithm>
 #include <array>
@@ -45,7 +46,7 @@ Status ParsePatchProjectionPayload(const std::uint8_t* data, std::size_t size,
     return Error("patch projection payload must have its fixed size");
   }
   if (!std::equal(kMagic.begin(), kMagic.end(), data) || U16(data + 8) != 1 ||
-      U16(data + 10) != 0 || U32(data + 12) != 120 ||
+      U16(data + 10) != 0 || !IsAotArch(U32(data + 12)) ||
       U32(data + 16) != 1 || U32(data + 20) != 1 ||
       U32(data + 24) != 256 || U32(data + 28) != 1 ||
       U32(data + 32) != 1 || U32(data + 36) != 256 ||
@@ -70,12 +71,12 @@ Status ParsePatchProjectionPayload(const std::uint8_t* data, std::size_t size,
   CublasLtLinearPayloadView cublaslt;
   Status status = ParseCublasLtLinearPayload(data + 192, 192, &cublaslt);
   if (!status.ok()) return status;
-  if (cublaslt.target_arch != 120 || cublaslt.dtype != CublasLtDType::kF32 ||
+  if (cublaslt.target_arch != U32(data + 12) || cublaslt.dtype != CublasLtDType::kF32 ||
       cublaslt.m != 256 || cublaslt.n != 1152 || cublaslt.k != 588) {
     return Error("patch projection contains the wrong cuBLASLt problem");
   }
   PatchProjectionPayloadView parsed;
-  parsed.target_arch = 120;
+  parsed.target_arch = U32(data + 12);
   parsed.grid = {256, 1, 1};
   parsed.block = {256, 1, 1};
   parsed.image_alignment = 4;

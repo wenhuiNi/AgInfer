@@ -22,7 +22,7 @@ from ..lowering.inventory import (
 )
 from ..lowering.memory import MemoryPlan
 from ..lowering.schedule import ExecutionSchedule, dump_execution_schedule
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 
 RMS_NORM_PAYLOAD_MAGIC = b"AIRMS1\0\0"
@@ -60,8 +60,8 @@ class RmsNormProblem:
     variant: RmsNormVariant
 
     def __post_init__(self) -> None:
-        if self.target_arch != CudaArch.SM120:
-            raise ValidationError("AOT RMSNorm exact variants require SM120")
+        if self.target_arch not in AOT_ARCHES:
+            raise ValidationError("AOT RMSNorm exact variants require a delivered AOT architecture")
         if not isinstance(self.variant, RmsNormVariant):
             raise ValidationError("AOT RMSNorm variant is invalid")
 

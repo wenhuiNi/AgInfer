@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import struct
 from ..errors import FormatError, ValidationError
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 from .cublaslt import CublasLtLinearPayload, CublasLtDType
 
 HEADER = struct.Struct('<8sHHIQQ32s')
@@ -24,7 +24,7 @@ class PackedLinearPayload:
                 or not isinstance(self.linear, CublasLtLinearPayload)):
             raise ValidationError('packed linear requires 2..8 inputs and a fixed linear payload')
         p = self.linear.problem
-        if (p.target_arch != CudaArch.SM120 or p.m % self.batch or not 1 <= p.m // self.batch <= 2048
+        if (p.target_arch not in AOT_ARCHES or p.m % self.batch or not 1 <= p.m // self.batch <= 2048
                 or p.m > 8192 or max(p.n, p.k) > 32768
                 or max(self.linear.alignments) > 256 or self.linear.workspace_bytes > 64 * 1024**2
                 or self.gemm_offset > 256 * 1024**2):

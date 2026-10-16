@@ -1,4 +1,5 @@
 #include "layer_norm_payload.h"
+#include "target_arch.h"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +11,6 @@ namespace {
 
 constexpr std::array<std::uint8_t, 8> kMagic{
     'A', 'I', 'L', 'N', 'R', '1', 0, 0};
-constexpr std::uint32_t kTargetArch = 120;
 constexpr std::uint32_t kVariant = 1;
 constexpr std::uint32_t kF32 = 1;
 constexpr std::uint32_t kRowMajor = 1;
@@ -74,7 +74,7 @@ Status ParseLayerNormPayload(const std::uint8_t* data, std::size_t size,
   }
   if (ReadU16(data + 8) != kLayerNormSchemaMajor ||
       ReadU16(data + 10) > kLayerNormSchemaMinor ||
-      ReadU32(data + 12) != kTargetArch || ReadU32(data + 16) != kVariant ||
+      !IsAotArch(ReadU32(data + 12)) || ReadU32(data + 16) != kVariant ||
       ReadU32(data + 20) != kF32 || ReadU32(data + 24) != kRowMajor ||
       ReadU32(data + 28) != kBatch || ReadU32(data + 32) != kRows ||
       ReadU32(data + 36) != kWidth || ReadU32(data + 40) != kGridX ||
@@ -95,7 +95,7 @@ Status ParseLayerNormPayload(const std::uint8_t* data, std::size_t size,
   }
 
   LayerNormPayloadView parsed;
-  parsed.target_arch = kTargetArch;
+  parsed.target_arch = ReadU32(data + 12);
   parsed.rows = kRows;
   parsed.width = kWidth;
   parsed.grid = {kGridX, kGridY, kGridZ};

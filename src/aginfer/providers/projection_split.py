@@ -7,7 +7,7 @@ from ..errors import FormatError, ValidationError
 from ..lowering.capability import ProviderCapability
 from ..lowering.command import CommandOperand, CommandTag, OperandAccess, ProviderCommand
 from ..lowering.inventory import LoweringKind, TensorSignature
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 PAYLOAD = struct.Struct('<8sHHII3IQ32s56s')
 MAGIC = b'AIPSP1\0\0'
@@ -25,7 +25,7 @@ class ProjectionSplitProblem:
     def __post_init__(self):
         if (self.dtype not in ('bf16', 'f32') or not isinstance(self.widths, tuple)
                 or (self.dtype == 'f32' and len(self.widths) != 3)
-                or self.target_arch != CudaArch.SM120 or type(self.rows) is not int or not 1 <= self.rows <= 2048
+                or self.target_arch not in AOT_ARCHES or type(self.rows) is not int or not 1 <= self.rows <= 2048
                 or not isinstance(self.widths, tuple) or len(self.widths) not in (2, 3)
                 or any(type(w) is not int or w <= 0 or w % 8 for w in self.widths) or sum(self.widths) > 65536):
             raise ValidationError('projection split is outside its BF16 vectorized envelope')
@@ -79,7 +79,7 @@ class SplitLowering:
     capabilities: tuple
 
 
-def lower_projection_splits(schedule, module_bytes, module_sha256, *, excluded=()):
+def lower_projection_splits(schedule, module_bytes, module_sha256, *, target_arch, excluded=()):
     consumers = {}
     for op in schedule.ops:
         for v in op.inputs:
@@ -111,13 +111,13 @@ def lower_projection_splits(schedule, module_bytes, module_sha256, *, excluded=(
         if not valid or start != source.shape[2]:
             continue
         try:
-            problem = ProjectionSplitProblem(CudaArch.SM120, source.shape[1], widths, source.dtype)
+            problem = ProjectionSplitProblem(target_arch, source.shape[1], widths, source.dtype)
         except ValidationError:
             continue
         payload = ProjectionSplitPayload(problem, module_bytes, module_sha256).to_bytes()
         output_types = tuple(schedule.values[op.outputs[0]].type for op in group)
         cap = ProviderCapability(2, 1, 0, 'aginfer-aot-cuda=1', f'aginfer.projection_split.{source.dtype}.v1',
-            hashlib.sha256(payload).hexdigest(), CudaArch.SM120, LoweringKind.MEMORY,
+            hashlib.sha256(payload).hexdigest(), target_arch, LoweringKind.MEMORY,
             'split_projection', (source,), output_types, (('axis', 2), ('widths', widths)), False, 0)
         # A candidate capability is not a manufactured capture/numerical receipt.
         command = ProviderCommand(CommandTag.CUDA_KERNEL, 2, 1, 0, cap.digest,

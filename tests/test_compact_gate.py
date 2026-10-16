@@ -38,7 +38,7 @@ def fixture(expose=False,shared=False,reverse=False,chain=False):
     problem=AdaptiveRmsNormProblem(CudaArch.SM120)
     binding=BuildBinding((problem,),(AdaptiveRmsNormPayload(problem,64000,'6'*64),))
     norm=lower_adaptive_rms_norm_commands(schedule,inventory,build_memory_plan(schedule),binding,target_arch=CudaArch.SM120)
-    residual=lower_rounded_mul_add(schedule,64000,'6'*64,excluded=norm.fused_execution_indices)
+    residual=lower_rounded_mul_add(schedule,64000,'6'*64, target_arch=CudaArch.SM120,excluded=norm.fused_execution_indices)
     return schedule,{'adaptive':norm,'rounded_mul_add':residual}
 
 
@@ -89,7 +89,7 @@ class CompactGateTests(unittest.TestCase):
 
     def test_fixed_payload_and_reserved_fields(self):
         for kind in ('norm','residual'):
-            p=CompactGatePayload(kind,64000,'6'*64)
+            p=CompactGatePayload(kind,64000,'6'*64, CudaArch.SM120)
             self.assertEqual(CompactGatePayload.from_bytes(p.to_bytes()),p)
             self.assertEqual(_payload_arch(CompactGatePayload.from_bytes(p.to_bytes())),CudaArch.SM120)
             for i in (0,8,10,12,16,64,127):

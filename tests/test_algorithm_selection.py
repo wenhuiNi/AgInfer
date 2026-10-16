@@ -172,9 +172,14 @@ class AlgorithmSelectionTests(unittest.TestCase):
     def test_probe_rejects_wrong_device_version_count_and_false_check(self):
         _, report, _ = fixture()
         self.assertEqual(len(checked_results(report["probe"], report["requests"])), 8)
-        for key, value in (("arch", 90), ("arch", True), ("cublaslt_version", 120800), ("results", [])):
+        for key, value in (("arch", 90), ("arch", True), ("cublaslt_version", 0), ("results", [])):
             bad = deepcopy(report["probe"]); bad[key] = value
             with self.subTest(key=key), self.assertRaises(ValidationError): checked_results(bad, report["requests"])
+        for key, value, expected in (("arch", 89, {"expected_arch": 120}),
+                                     ("cublaslt_version", 120800, {"cublaslt_version": 120803})):
+            bad = deepcopy(report["probe"]); bad[key] = value
+            with self.subTest(key=key, pinned=True), self.assertRaises(ValidationError):
+                checked_results(bad, report["requests"], **expected)
         for key, value in (("algo_check", False), ("workspace_bytes", WORKSPACE_LIMIT + 1),
                            ("candidate_count", 0), ("algorithm", [0] * 8), ("heuristic_rank", True)):
             bad = deepcopy(report["probe"]); bad["results"][0][key] = value

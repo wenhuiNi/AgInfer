@@ -47,6 +47,11 @@ class CudaArch(IntEnum):
             raise ValueError(f"unsupported CUDA architecture: {value}") from exc
 
 
+# Architectures with delivered AOT kernel payloads and native providers.
+# SM120-only features (block128 FP8 on sm_120a) keep their own exact checks.
+AOT_ARCHES = frozenset({CudaArch.SM89, CudaArch.SM120})
+
+
 VALID_ARCHES = {
     Platform.LINUX_X86_64_GNU: frozenset({CudaArch.SM89, CudaArch.SM120}),
     Platform.LINUX_AARCH64_SBSA: frozenset({CudaArch.SM110}),

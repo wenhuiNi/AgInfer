@@ -62,7 +62,7 @@ class RoundedAttentionPayloadTests(unittest.TestCase):
 
     def test_rejects_unavailable_contracts(self):
         p=RoundedAttentionPayload(CudaArch.SM120,1,80000,'8'*64)
-        for kwargs in ({'target_arch':CudaArch.SM89},{'target_arch':120},{'variant':True},
+        for kwargs in ({'target_arch':CudaArch.SM110},{'target_arch':120},{'variant':True},
                        {'variant':3},{'module_bytes':0},{'module_bytes':2**64},
                        {'module_sha256':'0'*64},{'module_sha256':'X'*64}):
             with self.assertRaises(ValidationError): dataclasses.replace(p,**kwargs)

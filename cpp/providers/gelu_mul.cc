@@ -31,7 +31,7 @@ Status PrepareGeluMul(std::span<const std::uint8_t> payload, std::span<const Com
   auto status = ParseGeluMulPayload(payload.data(), payload.size(), &p);
   if (!status.ok()) return status;
   const int count = p.packed_width ? 2 : 3;
-  if (module.arch != 120 || module.bytes != p.module_bytes || module.sha256 != p.module_sha256
+  if (module.arch != p.target_arch || module.bytes != p.module_bytes || module.sha256 != p.module_sha256
       || !module.driver || !module.module || b.size() != static_cast<std::size_t>(count)) return bad();
   const auto bytes = p.numel * 2;
   for (int i = 0; i < count; ++i) {

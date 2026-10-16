@@ -111,7 +111,7 @@ class AotActionSliceProviderTests(unittest.TestCase):
                 dataclasses.replace(item, attributes=(("axis", 2), ("start", 1), ("stop", 8))),
                 target_arch=CudaArch.SM120,
             )
-        with self.assertRaisesRegex(ValidationError, "requires SM120"):
+        with self.assertRaisesRegex(ValidationError, "delivered AOT architecture"):
             ActionSliceProblem.from_inventory(item, target_arch=CudaArch.SM110)
 
     def test_receipt_requires_bit_exact_capture_negative_and_racecheck(self) -> None:

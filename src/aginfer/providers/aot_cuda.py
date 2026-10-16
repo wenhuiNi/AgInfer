@@ -22,7 +22,7 @@ from ..lowering.inventory import (
 )
 from ..lowering.memory import MemoryPlan
 from ..lowering.schedule import ExecutionSchedule, dump_execution_schedule
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 
 CUDA_KERNEL_PAYLOAD_MAGIC = b"AICUKR1\0"
@@ -320,8 +320,8 @@ class AotActivationProblem:
     opcode: str = "gelu"
 
     def __post_init__(self) -> None:
-        if self.target_arch != CudaArch.SM120:
-            raise ValidationError("AOT GELU exact problems require SM120")
+        if self.target_arch not in AOT_ARCHES:
+            raise ValidationError("AOT GELU exact problems requires a delivered AOT architecture")
         if not isinstance(self.dtype, CudaKernelDType):
             raise ValidationError("AOT GELU problem dtype is unknown")
         if _ACTIVATION_KERNEL_BY_OPCODE_DTYPE.get((self.opcode, self.dtype)) != self.kernel_id:

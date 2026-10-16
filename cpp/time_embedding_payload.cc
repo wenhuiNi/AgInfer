@@ -1,4 +1,5 @@
 #include "time_embedding_payload.h"
+#include "target_arch.h"
 
 #include <algorithm>
 #include <array>
@@ -48,7 +49,7 @@ Status ParseTimeEmbeddingPayload(const std::uint8_t* data, std::size_t size,
   constexpr std::uint64_t kMaximumPeriodBits =
       std::bit_cast<std::uint64_t>(4.0);
   if (!std::equal(kMagic.begin(), kMagic.end(), data) || U16(data + 8) != 1 ||
-      U16(data + 10) != 0 || U32(data + 12) != 120 || U32(data + 16) != 1 ||
+      U16(data + 10) != 0 || !IsAotArch(U32(data + 12)) || U32(data + 16) != 1 ||
       U32(data + 20) != 1 || U32(data + 24) != 1 ||
       U32(data + 28) != 1024 || U32(data + 32) != 512 ||
       U32(data + 36) != 2 || U32(data + 40) != 256 ||
@@ -68,7 +69,7 @@ Status ParseTimeEmbeddingPayload(const std::uint8_t* data, std::size_t size,
     return Error("time embedding payload is outside the delivered exact variant");
   }
   TimeEmbeddingPayloadView parsed;
-  parsed.target_arch = 120;
+  parsed.target_arch = U32(data + 12);
   parsed.grid = {2, 1, 1};
   parsed.block = {256, 1, 1};
   parsed.input_alignment = 4;

@@ -1,4 +1,5 @@
 #include "vision_attention_payload.h"
+#include "target_arch.h"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +11,6 @@ namespace {
 
 constexpr std::array<std::uint8_t, 8> kMagic{
     'A', 'I', 'V', 'A', 'T', '1', 0, 0};
-constexpr std::uint32_t kTargetArch = 120;
 constexpr std::uint32_t kVariant = 1;
 constexpr std::uint32_t kF32 = 1;
 constexpr std::uint32_t kBool = 4;
@@ -75,7 +75,7 @@ Status ParseVisionAttentionPayload(const std::uint8_t* data, std::size_t size,
   }
   if (ReadU16(data + 8) != kVisionAttentionSchemaMajor ||
       ReadU16(data + 10) > kVisionAttentionSchemaMinor ||
-      ReadU32(data + 12) != kTargetArch || ReadU32(data + 16) != kVariant ||
+      !IsAotArch(ReadU32(data + 12)) || ReadU32(data + 16) != kVariant ||
       ReadU32(data + 20) != kF32 || ReadU32(data + 24) != kF32 ||
       ReadU32(data + 28) != kF32 || ReadU32(data + 32) != kBool ||
       ReadU32(data + 36) != kBshd || ReadU32(data + 40) != kBshd ||
@@ -98,7 +98,7 @@ Status ParseVisionAttentionPayload(const std::uint8_t* data, std::size_t size,
   }
 
   VisionAttentionPayloadView parsed;
-  parsed.target_arch = kTargetArch;
+  parsed.target_arch = ReadU32(data + 12);
   parsed.query_length = kQueryLength;
   parsed.key_length = kKeyLength;
   parsed.num_heads = kNumHeads;

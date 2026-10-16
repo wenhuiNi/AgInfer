@@ -21,7 +21,7 @@ from ..lowering.inventory import (
 )
 from ..lowering.memory import MemoryPlan
 from ..lowering.schedule import ExecutionSchedule, ScheduledOp, dump_execution_schedule
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 from .cublaslt import CublasLtDType, CublasLtLinearPayload, CublasLtLinearProblem
 
 
@@ -46,9 +46,8 @@ _WEIGHT = _sig((1152, 3, 14, 14))
 _BIAS = _sig((1152,))
 _NCHW = _sig((1, 1152, 16, 16))
 _NHWC = _sig((1, 16, 16, 1152))
-_GEMM_PROBLEM = CublasLtLinearProblem(
-    CudaArch.SM120, CublasLtDType.F32, 256, 1152, 588
-)
+def _gemm_problem(arch: CudaArch) -> CublasLtLinearProblem:
+    return CublasLtLinearProblem(arch, CublasLtDType.F32, 256, 1152, 588)
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,8 +55,8 @@ class PatchProjectionProblem:
     target_arch: CudaArch
 
     def __post_init__(self) -> None:
-        if self.target_arch != CudaArch.SM120:
-            raise ValidationError("patch projection exact variant requires SM120")
+        if self.target_arch not in AOT_ARCHES:
+            raise ValidationError("patch projection exact variant requires a delivered AOT architecture")
 
     @classmethod
     def from_inventory(
@@ -102,7 +101,7 @@ class PatchProjectionPayload:
         _digest(self.module_sha256, "module SHA-256")
         if (
             not isinstance(self.cublaslt, CublasLtLinearPayload)
-            or self.cublaslt.problem != _GEMM_PROBLEM
+            or self.cublaslt.problem != _gemm_problem(self.problem.target_arch)
         ):
             raise ValidationError("patch projection needs its exact F32 cuBLASLt problem")
 
@@ -157,13 +156,14 @@ class PatchProjectionPayload:
             raise FormatError("patch projection payload must have its exact fixed size")
         fields = PATCH_PROJECTION_HEADER.unpack(view[:192])
         fixed = (
-            120, 1, 1, 256, 1, 1, 256, 1, 1, 4, 4, 4, 4, 256,
+            1, 1, 256, 1, 1, 256, 1, 1, 4, 4, 4, 4, 256,
             1, 3, 224, 224, 14, 14, 1152, 16, 16, 0,
         )
         if (
             fields[0] != PATCH_PROJECTION_HEADER_MAGIC
             or fields[1:3] != (1, 0)
-            or fields[3:27] != fixed
+            or fields[3] not in AOT_ARCHES
+            or fields[4:27] != fixed
             or fields[27:32]
             != (602112, 2709504, 4608, 1179648, PATCH_MATRIX_BYTES)
             or fields[32] <= 0
@@ -220,7 +220,7 @@ class PatchProjectionValidationReceipt:
             _positive(value, label)
         if (
             not isinstance(self.cublaslt_payload, CublasLtLinearPayload)
-            or self.cublaslt_payload.problem != _GEMM_PROBLEM
+            or self.cublaslt_payload.problem != _gemm_problem(self.problem.target_arch)
         ):
             raise ValidationError("patch projection receipt has the wrong cuBLASLt problem")
         if self.normal_launches < 2:

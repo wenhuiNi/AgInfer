@@ -116,7 +116,7 @@ class AotRopeProviderTests(unittest.TestCase):
                 ),
                 target_arch=CudaArch.SM120,
             )
-        with self.assertRaisesRegex(ValidationError, "require SM120"):
+        with self.assertRaisesRegex(ValidationError, "delivered AOT architecture"):
             RopeProblem.from_inventory(items[0], target_arch=CudaArch.SM110)
 
     def test_payload_is_fixed_and_fail_closed_for_all_variants(self) -> None:

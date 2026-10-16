@@ -46,7 +46,7 @@ class ProjectionFusionTests(unittest.TestCase):
         bias_spec=next(s for s in fused.constants.values() if len(s['shape'])==1)
         self.assertEqual([s['name'] for s in bias_spec['parts']],['b0','b1','b2'])
         self.assertNotIn('zero',bias_spec)
-        split=lower_projection_splits(build_execution_schedule(fused.program),64000,'6'*64)
+        split=lower_projection_splits(build_execution_schedule(fused.program),64000,'6'*64, target_arch=CudaArch.SM120)
         self.assertEqual(len(split.commands),1)
         payload=decode_command_payload(split.commands[0].command)
         self.assertEqual(payload.problem.dtype,'f32')
@@ -78,7 +78,7 @@ class ProjectionFusionTests(unittest.TestCase):
                 original = p.functions[0].body.ops[widths.index(32)*3+2]
                 self.assertIn(original, f.body.ops)
                 self.assertEqual(sum(op.opcode == 'linear' for op in f.body.ops), 2)
-                split = lower_projection_splits(build_execution_schedule(fused.program), 64000, '6'*64)
+                split = lower_projection_splits(build_execution_schedule(fused.program), 64000, '6'*64, target_arch=CudaArch.SM120)
                 self.assertEqual(len(split.commands), 1)
                 self.assertEqual(len(split.commands[0].command.operands), 3)
                 self.assertEqual(decode_command_payload(split.commands[0].command).problem.widths, (8, 8))
@@ -116,7 +116,7 @@ class ProjectionFusionTests(unittest.TestCase):
                 self.assertEqual(len(fused.groups), 1)
                 self.assertEqual(fused.program.functions[0].outputs, p.functions[0].outputs)
                 self.assertEqual(fused.program.functions[0].inputs, p.functions[0].inputs)
-                split = lower_projection_splits(build_execution_schedule(fused.program), 64000, '6' * 64)
+                split = lower_projection_splits(build_execution_schedule(fused.program), 64000, '6' * 64, target_arch=CudaArch.SM120)
                 self.assertEqual(len(split.commands), 1)
                 self.assertEqual(decode_command_payload(split.commands[0].command).problem.rows, rows)
         for kwargs in ({'rows': 2049}, {'rows': 968, 'dtype': DType.F32},
@@ -138,7 +138,7 @@ class ProjectionFusionTests(unittest.TestCase):
             self.assertEqual(len(fused.groups),1)
             self.assertEqual(fused.groups[0]['rows'],rows)
             s=build_execution_schedule(fused.program)
-            lowered=lower_gelu_mul(s,64000,'6'*64,packed=True)
+            lowered=lower_gelu_mul(s,64000,'6'*64, target_arch=CudaArch.SM120,packed=True)
             payload=decode_command_payload(lowered.commands[0].command)
             self.assertEqual(payload.problem.packed_width,16384)
             self.assertEqual(payload.problem.numel,rows*16384)
@@ -162,13 +162,13 @@ class ProjectionFusionTests(unittest.TestCase):
             weight = fused.constants[fused.groups[0]['weight']]
             self.assertEqual(weight['parts'][0]['name'], 'w1' if reverse else 'w0')
             s = build_execution_schedule(fused.program)
-            lowered = lower_gelu_mul(s, 64000, '6' * 64, packed=True)
+            lowered = lower_gelu_mul(s, 64000, '6' * 64, target_arch=CudaArch.SM120, packed=True)
             self.assertEqual(len(lowered.commands), 1)
             command = lowered.commands[0]
             self.assertEqual(len(command.fused_execution_indices), 4)
             self.assertEqual(len(command.command.operands), 2)
-            self.assertEqual(len(lower_projection_splits(s, 64000, '6'*64).commands), 1)
-            self.assertFalse(lower_projection_splits(s, 64000, '6'*64,
+            self.assertEqual(len(lower_projection_splits(s, 64000, '6'*64, target_arch=CudaArch.SM120).commands), 1)
+            self.assertFalse(lower_projection_splits(s, 64000, '6'*64, target_arch=CudaArch.SM120,
                 excluded=command.fused_execution_indices).commands)
             self.assertEqual(decode_command_payload(command.command).problem.packed_width, 32)
             # Original gate, up and activated values must not escape this seam.
@@ -238,14 +238,14 @@ class ProjectionFusionTests(unittest.TestCase):
         f = p.functions[0]
         merged = next(op.outputs[0].value_id for op in f.body.ops if op.opcode == 'linear')
         exported = replace(p, functions=(replace(f, outputs=f.outputs + (merged,)),))
-        self.assertFalse(lower_projection_splits(build_execution_schedule(exported), 64000, '6' * 64).commands)
+        self.assertFalse(lower_projection_splits(build_execution_schedule(exported), 64000, '6' * 64, target_arch=CudaArch.SM120).commands)
         ops = tuple(op for op in f.body.ops if not (op.opcode == 'slice' and op.outputs[0].value_id == 'y2'))
         partial = replace(p, functions=(replace(f, outputs=f.outputs[:2], body=Region(ops)),))
-        self.assertFalse(lower_projection_splits(build_execution_schedule(partial), 64000, '6' * 64).commands)
+        self.assertFalse(lower_projection_splits(build_execution_schedule(partial), 64000, '6' * 64, target_arch=CudaArch.SM120).commands)
 
     def test_split_lowering_covers_three_slices_in_one_command(self):
         schedule = build_execution_schedule(fuse_projections(projection_program()).program)
-        split = lower_projection_splits(schedule, 64000, '6' * 64)
+        split = lower_projection_splits(schedule, 64000, '6' * 64, target_arch=CudaArch.SM120)
         self.assertEqual(len(split.commands), 1)
         command = split.commands[0]
         self.assertEqual(len(command.fused_execution_indices), 3)

@@ -20,7 +20,7 @@ from ..providers.gelu_mul import lower_gelu_mul
 from ..providers.rounded_mul_add import lower_rounded_mul_add
 from ..providers.compact_gate import compact_gate_commands
 from ..providers.state_update import lower_state_updates
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 
 @dataclass(frozen=True)
@@ -54,17 +54,22 @@ class FixedAlgorithms:
             raise ValidationError("duplicate linear algorithm selection")
         if {x.variant for x in attention} != {1, 2, 4}:
             raise ValidationError("candidate attention selection requires variants 1, 2, 4")
-        if any(x.cublaslt_version != 120803 for x in linear + (patch,) + attention):
-            raise ValidationError("fixed algorithms require the delivered cuBLASLt version")
-        if any(x.problem.target_arch != CudaArch.SM120 for x in linear + (patch,)):
-            raise ValidationError("fixed algorithm target differs from SM120")
+        if len({x.cublaslt_version for x in linear + (patch,) + attention}) != 1:
+            raise ValidationError("fixed algorithms must share one cuBLASLt version")
+        arches = {x.problem.target_arch for x in linear + (patch,)} | {x.target_arch for x in attention}
+        if len(arches) != 1 or not arches <= AOT_ARCHES:
+            raise ValidationError("fixed algorithms must share one delivered target architecture")
         return cls(linear, patch, tuple(sorted(attention, key=lambda x: x.variant)))
+
+    @property
+    def target_arch(self) -> CudaArch:
+        return self.patch.problem.target_arch
 
 
 def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, include_placements=False, fuse_gelu_mul=False, fuse_ffn=False, fuse_residual=False, fuse_fp8_producers=False, interleave_shared_calls=False, packed_linears=()):
     if interleave_shared_calls and packed_linears:
         raise ValidationError('choose either shared-call interleaving or packed linears for an isolated candidate')
-    arch = CudaArch.SM120
+    arch = algorithms.target_arch
     digest = hashlib.sha256(cubin).hexdigest()
     if any(x.module_bytes != len(cubin) or x.module_sha256 != digest for x in algorithms.attention):
         raise ValidationError("attention algorithms belong to a different CUBIN")
@@ -130,10 +135,10 @@ def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, 
                 continue
             lowered[name] = call(fn, binding(problem, payload_type))
         if resident:
-            lowered["state_update"] = lower_state_updates(schedule, len(cubin), digest)
+            lowered["state_update"] = lower_state_updates(schedule, len(cubin), digest, target_arch=arch)
         split_excluded = set()
         if fuse_gelu_mul or fuse_ffn:
-            fused = lower_gelu_mul(schedule, len(cubin), digest, packed=fuse_ffn)
+            fused = lower_gelu_mul(schedule, len(cubin), digest, target_arch=arch, packed=fuse_ffn)
             if fused.commands:
                 lowered["gelu_mul"] = fused
                 indices = {i for c in fused.commands for i in c.fused_execution_indices}
@@ -146,7 +151,7 @@ def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, 
                     fuse_fp8_gelu_mul(schedule, lowered)
         # A packed activation consumes the partitions without materializing
         # them; it takes precedence over the generic two-way copy form.
-        split = lower_projection_splits(schedule, len(cubin), digest, excluded=split_excluded)
+        split = lower_projection_splits(schedule, len(cubin), digest, target_arch=arch, excluded=split_excluded)
         if split.commands:
             lowered["projection_split"] = split
         for index, ((problem, fn), payload) in enumerate(zip(attention, algorithms.attention)):
@@ -158,7 +163,7 @@ def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, 
             excluded = set(superseded)
             if 'gelu_mul' in lowered:
                 excluded.update(i for c in lowered['gelu_mul'].commands for i in c.fused_execution_indices)
-            fused = lower_rounded_mul_add(schedule, len(cubin), digest, excluded=excluded)
+            fused = lower_rounded_mul_add(schedule, len(cubin), digest, target_arch=arch, excluded=excluded)
             if fused.commands:
                 lowered['rounded_mul_add'] = fused
                 indices = {i for c in fused.commands for i in c.fused_execution_indices}

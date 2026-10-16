@@ -8,7 +8,7 @@ from ..errors import FormatError, ValidationError
 from ..lowering.capability import ProviderCapability
 from ..lowering.command import CommandOperand, CommandTag, OperandAccess, ProviderCommand
 from ..lowering.inventory import LoweringKind
-from ..schema import CudaArch
+from ..schema import AOT_ARCHES, CudaArch
 
 PAYLOAD = struct.Struct('<8sHHIQQ32sI60s')
 MAGIC = b'AIGMU1\0\0'
@@ -25,8 +25,8 @@ class GeluMulProblem:
     packed_tiled: bool = False
 
     def __post_init__(self):
-        if self.target_arch != CudaArch.SM120 or type(self.numel) is not int or not 1 <= self.numel <= MAX_NUMEL:
-            raise ValidationError('GELU-multiply requires bounded contiguous BF16 on SM120')
+        if self.target_arch not in AOT_ARCHES or type(self.numel) is not int or not 1 <= self.numel <= MAX_NUMEL:
+            raise ValidationError('GELU-multiply requires bounded contiguous BF16 on a delivered AOT architecture')
         if (type(self.packed_width) is not int or not 0 <= self.packed_width <= 32768
                 or (self.packed_width and (self.numel % self.packed_width or self.numel // self.packed_width > 2048))):
             raise ValidationError('packed GELU-multiply requires bounded row-major dual projections')
@@ -80,7 +80,7 @@ class GeluMulLowering:
     capabilities: tuple
 
 
-def lower_gelu_mul(schedule, module_bytes, module_sha256, *, packed=False):
+def lower_gelu_mul(schedule, module_bytes, module_sha256, *, target_arch, packed=False):
     consumers = {}
     producers = {v: op for op in schedule.ops for v in op.outputs}
     for op in schedule.ops:
@@ -108,7 +108,7 @@ def lower_gelu_mul(schedule, module_bytes, module_sha256, *, packed=False):
                 or any(schedule.values[v].type != t for v in (intermediate, other, mul.outputs[0]))):
             continue
         try:
-            problem = GeluMulProblem(CudaArch.SM120, math.prod(t.shape))
+            problem = GeluMulProblem(target_arch, math.prod(t.shape))
         except ValidationError:
             continue
         reads = (gelu.inputs[0], other)
@@ -127,12 +127,12 @@ def lower_gelu_mul(schedule, module_bytes, module_sha256, *, packed=False):
                 if (source_id not in exported and len(consumers.get(source_id, ())) == 2
                         and source.dtype == t.dtype and source.device == t.device and source.layout == t.layout
                         and source.shape == (1, t.shape[1], 2*t.shape[2])):
-                    problem = GeluMulProblem(CudaArch.SM120, math.prod(t.shape), t.shape[2], True)
+                    problem = GeluMulProblem(target_arch, math.prod(t.shape), t.shape[2], True)
                     reads, source_types = (source_id,), (source,)
                     covered = tuple(sorted((*covered, gate_slice.execution_index, up_slice.execution_index)))
         payload = GeluMulPayload(problem, module_bytes, module_sha256).to_bytes()
         cap = ProviderCapability(2, 1, 0, 'aginfer-aot-cuda=1', 'aginfer.gelu_tanh_mul.bf16.rounded.v1',
-            hashlib.sha256(payload).hexdigest(), CudaArch.SM120, LoweringKind.AOT_CUDA,
+            hashlib.sha256(payload).hexdigest(), target_arch, LoweringKind.AOT_CUDA,
             'gelu_mul', source_types, (t,), (('approximation', 'tanh'), ('intermediate_round', 'bf16')), False, 0)
         command = ProviderCommand(CommandTag.CUDA_KERNEL, 2, 1, 0, cap.digest,
             tuple(CommandOperand(v, OperandAccess.READ) for v in reads) +

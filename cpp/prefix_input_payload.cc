@@ -1,4 +1,5 @@
 #include "prefix_input_payload.h"
+#include "target_arch.h"
 
 #include <algorithm>
 #include <array>
@@ -44,7 +45,7 @@ Status ParsePrefixInputPayload(const std::uint8_t* data, std::size_t size,
     return Error("prefix input payload must have its fixed size");
   }
   if (!std::equal(kMagic.begin(), kMagic.end(), data) || U16(data + 8) != 1 ||
-      U16(data + 10) != 0 || U32(data + 12) != 120 || U32(data + 16) != 1 ||
+      U16(data + 10) != 0 || !IsAotArch(U32(data + 12)) || U32(data + 16) != 1 ||
       U32(data + 20) != 9 || U32(data + 24) != 3 || U32(data + 28) != 3 ||
       U32(data + 32) != 256 || U32(data + 36) != 200 ||
       U32(data + 40) != 2048 || U32(data + 44) != 257152 ||
@@ -62,7 +63,7 @@ Status ParsePrefixInputPayload(const std::uint8_t* data, std::size_t size,
     return Error("prefix input payload is outside the delivered exact variant");
   }
   PrefixInputPayloadView parsed;
-  parsed.target_arch = 120;
+  parsed.target_arch = U32(data + 12);
   parsed.grid = {7744, 1, 1};
   parsed.block = {256, 1, 1};
   parsed.image_alignment = 4;

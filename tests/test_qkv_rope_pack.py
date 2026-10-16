@@ -45,7 +45,7 @@ def fixture():
     bindings = tuple(BuildBinding((RopeProblem(CudaArch.SM120,v),),
                                  (RopePayload(RopeProblem(CudaArch.SM120,v),64000,'6'*64),)) for v in variants)
     kp = KvPackProblem(CudaArch.SM120)
-    lowered = {'projection_split':lower_projection_splits(s,64000,'6'*64),
+    lowered = {'projection_split':lower_projection_splits(s,64000,'6'*64, target_arch=CudaArch.SM120),
                'rope':lower_rope_commands(s,inv,mem,bindings,target_arch=CudaArch.SM120),
                'kv_pack':lower_kv_pack_commands(s,inv,mem,BuildBinding((kp,),(KvPackPayload(kp,64000,'6'*64),)),target_arch=CudaArch.SM120)}
     op = s.ops[-1]
@@ -64,7 +64,7 @@ class QkvRopePackTests(unittest.TestCase):
         fuse_qkv_rope_pack(s,m,l,64000,'6'*64)
         self.assertEqual(set(l), {'attention','qkv_rope_pack'})
         c = l['qkv_rope_pack'].commands[0].command
-        self.assertEqual(decode_command_payload(c),QkvRopePackPayload(64000,'6'*64))
+        self.assertEqual(decode_command_payload(c),QkvRopePackPayload(64000,'6'*64, CudaArch.SM120))
         self.assertEqual([o.access.name for o in c.operands], ['READ']*4+['WRITE']*3)
         placements = tuple(p for g in l.values() for p in placements_from_partial_lowering(s,g))
         self.assertEqual(before, {i for p in placements for i in p.covered_execution_indices})
@@ -100,7 +100,7 @@ class QkvRopePackTests(unittest.TestCase):
             self.assertEqual(l,old,variant)
 
     def test_payload_canonical_fixed_envelope(self):
-        p = QkvRopePackPayload(64000,'6'*64); data = p.to_bytes()
+        p = QkvRopePackPayload(64000,'6'*64, CudaArch.SM120); data = p.to_bytes()
         self.assertEqual(QkvRopePackPayload.from_bytes(data),p)
         for offset in (0,8,10,12,16,20,24,28,72,127):
             bad = bytearray(data); bad[offset] ^= 8
