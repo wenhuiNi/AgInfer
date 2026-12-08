@@ -4,7 +4,6 @@ from .build_binding import BuildBinding, is_build_binding
 
 import hashlib
 import json
-import math
 import struct
 from dataclasses import dataclass
 
@@ -28,10 +27,7 @@ from .cublaslt import CublasLtDType, CublasLtLinearPayload, CublasLtLinearProble
 PATCH_PROJECTION_HEADER_MAGIC = b"AIPPA1\0\0"
 PATCH_PROJECTION_HEADER = struct.Struct("<8sHH24I6Q32s4s")
 PATCH_PROJECTION_PAYLOAD_SIZE = 384
-PATCH_PROJECTION_RECEIPT_SCHEMA = "aginfer.patch-projection-validation.v1"
 PATCH_PROJECTION_PARTIAL_LOWERING_SCHEMA = "aginfer.patch-projection-partial-lowering.v1"
-PATCH_PROJECTION_IMPLEMENTATION = "aginfer.patch_projection.f32.nchw224.p14.v1"
-PATCH_PROJECTION_PROVIDER_ID = 4
 PATCH_MATRIX_BYTES = 256 * 588 * 4
 
 assert PATCH_PROJECTION_HEADER.size == 192
@@ -76,15 +72,6 @@ class PatchProjectionProblem:
                 "patch projection anchor is outside the delivered exact envelope"
             )
         return cls(target_arch)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "target_arch": self.target_arch.name_string,
-            "input": [1, 3, 224, 224],
-            "weight": [1152, 3, 14, 14],
-            "patch": [14, 14],
-            "output": [1, 16, 16, 1152],
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,146 +173,6 @@ class PatchProjectionPayload:
 
 
 @dataclass(frozen=True, slots=True)
-class PatchProjectionValidationReceipt:
-    problem: PatchProjectionProblem
-    implementation_sha256: str
-    implementation_bytes: int
-    cuda_compiler_version: int
-    cuda_runtime_version: int
-    cuda_driver_version: int
-    cublaslt_payload: CublasLtLinearPayload
-    normal_launches: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    capture_matches_normal: bool
-    full_output_cosine: float
-    full_output_max_abs: float
-    full_output_p99_abs: float
-    patch_order_negative_detected: bool
-    racecheck_hazards: int
-    latency_ms: float
-    original_chain_latency_ms: float
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.problem, PatchProjectionProblem):
-            raise ValidationError("patch projection receipt problem is invalid")
-        _digest(self.implementation_sha256, "implementation SHA-256")
-        for value, label in (
-            (self.implementation_bytes, "implementation bytes"),
-            (self.cuda_compiler_version, "CUDA compiler version"),
-            (self.cuda_runtime_version, "CUDA runtime version"),
-            (self.cuda_driver_version, "CUDA driver version"),
-        ):
-            _positive(value, label)
-        if (
-            not isinstance(self.cublaslt_payload, CublasLtLinearPayload)
-            or self.cublaslt_payload.problem != _gemm_problem(self.problem.target_arch)
-        ):
-            raise ValidationError("patch projection receipt has the wrong cuBLASLt problem")
-        if self.normal_launches < 2:
-            raise ValidationError("patch projection receipt requires two normal launches")
-        for value, label in (
-            (self.normal_repeat_bit_exact, "normal repeat"),
-            (self.capture_replay_bit_exact, "capture replay"),
-            (self.capture_matches_normal, "capture/normal equality"),
-            (self.patch_order_negative_detected, "patch-order negative control"),
-        ):
-            if value is not True:
-                raise ValidationError(f"patch projection receipt requires {label}")
-        if (
-            not math.isfinite(self.full_output_cosine)
-            or self.full_output_cosine < 0.999999
-            or not math.isfinite(self.full_output_max_abs)
-            or self.full_output_max_abs < 0
-            or self.full_output_max_abs > 5e-4
-            or not math.isfinite(self.full_output_p99_abs)
-            or self.full_output_p99_abs < 0
-            or self.full_output_p99_abs > 2e-4
-        ):
-            raise ValidationError("patch projection full-output evidence misses its gate")
-        if self.racecheck_hazards != 0:
-            raise ValidationError("patch projection receipt requires zero racecheck hazards")
-        if (
-            not math.isfinite(self.latency_ms)
-            or not math.isfinite(self.original_chain_latency_ms)
-            or self.latency_ms <= 0
-            or self.original_chain_latency_ms <= self.latency_ms
-        ):
-            raise ValidationError("patch projection latency evidence is invalid")
-        if self.contains_ptx is not False:
-            raise ValidationError("patch projection implementation must not contain PTX")
-
-    @property
-    def implementation_digest(self) -> str:
-        return hashlib.sha256(
-            bytes.fromhex(self.implementation_sha256)
-            + self.cublaslt_payload.to_bytes()
-        ).hexdigest()
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical(self.to_dict()).encode()).hexdigest()
-
-    def payload(self) -> PatchProjectionPayload:
-        return PatchProjectionPayload(
-            self.problem,
-            self.implementation_bytes,
-            self.implementation_sha256,
-            self.cublaslt_payload,
-        )
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        PatchProjectionProblem.from_inventory(item, target_arch=self.problem.target_arch)
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=PATCH_PROJECTION_PROVIDER_ID,
-            abi_major=1,
-            abi_minor=0,
-            provider_version=(
-                f"aginfer-aot-cuda=1;cublaslt={self.cublaslt_payload.cublaslt_version};"
-                f"cuda-runtime={self.cuda_runtime_version};driver={self.cuda_driver_version}"
-            ),
-            implementation_id=PATCH_PROJECTION_IMPLEMENTATION,
-            implementation_digest=self.implementation_digest,
-            target_arch=self.problem.target_arch,
-            supports_capture=True,
-            workspace_bytes=self.payload().workspace_bytes,
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": PATCH_PROJECTION_RECEIPT_SCHEMA,
-            "problem": self.problem.to_dict(),
-            "implementation_sha256": self.implementation_sha256,
-            "implementation_bytes": self.implementation_bytes,
-            "implementation_digest": self.implementation_digest,
-            "cuda_compiler_version": self.cuda_compiler_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "cuda_driver_version": self.cuda_driver_version,
-            "cublaslt_payload_sha256": hashlib.sha256(
-                self.cublaslt_payload.to_bytes()
-            ).hexdigest(),
-            "cublaslt_version": self.cublaslt_payload.cublaslt_version,
-            "cublaslt_workspace_bytes": self.cublaslt_payload.workspace_bytes,
-            "workspace_bytes": self.payload().workspace_bytes,
-            "normal_launches": self.normal_launches,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "capture_matches_normal": self.capture_matches_normal,
-            "full_output_cosine": self.full_output_cosine,
-            "full_output_max_abs": self.full_output_max_abs,
-            "full_output_p99_abs": self.full_output_p99_abs,
-            "patch_order_negative_detected": self.patch_order_negative_detected,
-            "racecheck_hazards": self.racecheck_hazards,
-            "latency_ms": self.latency_ms,
-            "original_chain_latency_ms": self.original_chain_latency_ms,
-            "speedup": self.original_chain_latency_ms / self.latency_ms,
-            "contains_ptx": self.contains_ptx,
-        }
-
-
-@dataclass(frozen=True, slots=True)
 class PatchProjectionLoweredCommand:
     execution_index: int
     site: str
@@ -392,24 +239,24 @@ class PatchProjectionPartialLowering:
 
 def make_patch_projection_capabilities(
     inventory: LoweringInventory,
-    receipt: PatchProjectionValidationReceipt | BuildBinding,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
-    if not (isinstance(receipt, PatchProjectionValidationReceipt) or is_build_binding(receipt, PatchProjectionProblem)):
-        raise ValidationError("patch projection receipt is invalid")
-    if receipt.problem.target_arch != target_arch:
-        raise ValidationError("patch projection receipt target differs from capability target")
+    if not is_build_binding(binding, PatchProjectionProblem):
+        raise ValidationError("patch projection binding is invalid")
+    if binding.problem.target_arch != target_arch:
+        raise ValidationError("patch projection binding target differs from capability target")
     result: dict[str, ProviderCapability] = {}
     for item in inventory.ops:
         try:
             PatchProjectionProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         result.setdefault(capability.digest, capability)
     if not result:
-        raise ValidationError("patch projection receipt matched no inventory anchor")
+        raise ValidationError("patch projection binding matched no inventory anchor")
     return tuple(sorted(result.values(), key=lambda item: item.digest))
 
 
@@ -417,7 +264,7 @@ def lower_patch_projection_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipt: PatchProjectionValidationReceipt | BuildBinding,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> PatchProjectionPartialLowering:
@@ -426,7 +273,7 @@ def lower_patch_projection_commands(
     if schedule.inventory_sha256 != inventory_sha or memory_plan.schedule_sha256 != schedule_sha:
         raise ValidationError("patch projection stage identities do not match")
     capabilities = make_patch_projection_capabilities(
-        inventory, receipt, target_arch=target_arch
+        inventory, binding, target_arch=target_arch
     )
     by_site = {item.site_id: item for item in inventory.ops}
     consumers: dict[int, list[ScheduledOp]] = {}
@@ -462,7 +309,7 @@ def lower_patch_projection_commands(
         indices = (conv.execution_index, transpose.execution_index)
         if fused.intersection(indices):
             raise ValidationError("patch projection regions overlap")
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         commands.append(
             PatchProjectionLoweredCommand(
                 conv.execution_index,
@@ -479,9 +326,9 @@ def lower_patch_projection_commands(
                         for value_id in conv.inputs
                     )
                     + (CommandOperand(transpose.outputs[0], OperandAccess.WRITE),),
-                    receipt.payload().to_bytes(),
+                    binding.payload().to_bytes(),
                     workspace_offset=0,
-                    workspace_bytes=receipt.payload().workspace_bytes,
+                    workspace_bytes=binding.payload().workspace_bytes,
                     capture_safe=capability.supports_capture,
                 ),
             )

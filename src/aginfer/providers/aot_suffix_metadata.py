@@ -4,7 +4,6 @@ from .build_binding import BuildBinding, is_build_binding
 
 import hashlib
 import json
-import math
 import struct
 from dataclasses import dataclass
 
@@ -26,9 +25,7 @@ from ..schema import AOT_ARCHES, CudaArch
 
 SUFFIX_METADATA_PAYLOAD_MAGIC = b"AISMD1\0\0"
 SUFFIX_METADATA_PAYLOAD = struct.Struct("<8sHH" + "I" * 20 + "Q" * 6 + "32s20s")
-SUFFIX_METADATA_RECEIPT_SCHEMA = "aginfer.suffix-metadata-validation.v1"
 SUFFIX_METADATA_PARTIAL_LOWERING_SCHEMA = "aginfer.suffix-metadata-partial-lowering.v1"
-SUFFIX_METADATA_IMPLEMENTATION = "aginfer.suffix_metadata.bool.s968_s50.v1"
 
 assert SUFFIX_METADATA_PAYLOAD.size == 192
 
@@ -67,9 +64,6 @@ class SuffixMetadataProblem:
             raise ValidationError("suffix metadata anchor is outside the delivered exact envelope")
         return cls(target_arch)
 
-    def to_dict(self) -> dict[str, object]:
-        return {"target_arch": self.target_arch.name_string, "prefix": 968, "suffix": 50}
-
 
 @dataclass(frozen=True, slots=True)
 class SuffixMetadataPayload:
@@ -107,91 +101,6 @@ class SuffixMetadataPayload:
         if bytes(view) != parsed.to_bytes():
             raise FormatError("suffix metadata payload is outside the delivered exact variant")
         return parsed
-
-
-@dataclass(frozen=True, slots=True)
-class SuffixMetadataValidationReceipt:
-    problem: SuffixMetadataProblem
-    implementation_sha256: str
-    implementation_bytes: int
-    cuda_compiler_version: int
-    cuda_runtime_version: int
-    cuda_driver_version: int
-    normal_launches: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    capture_matches_normal: bool
-    full_outputs_exact: bool
-    hole_mask_negative_detected: bool
-    racecheck_hazards: int
-    latency_ms: float
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.problem, SuffixMetadataProblem):
-            raise ValidationError("suffix metadata receipt problem is invalid")
-        _digest(self.implementation_sha256, "implementation SHA-256")
-        for value, label in (
-            (self.implementation_bytes, "implementation bytes"),
-            (self.cuda_compiler_version, "CUDA compiler version"),
-            (self.cuda_runtime_version, "CUDA runtime version"),
-            (self.cuda_driver_version, "CUDA driver version"),
-        ):
-            _positive(value, label)
-        if self.normal_launches < 2:
-            raise ValidationError("suffix metadata receipt requires two normal launches")
-        for value, label in (
-            (self.normal_repeat_bit_exact, "normal repeat"),
-            (self.capture_replay_bit_exact, "capture replay"),
-            (self.capture_matches_normal, "capture/normal equality"),
-            (self.full_outputs_exact, "exact full outputs"),
-            (self.hole_mask_negative_detected, "hole-mask negative control"),
-        ):
-            if value is not True:
-                raise ValidationError(f"suffix metadata receipt requires {label}")
-        if self.racecheck_hazards != 0:
-            raise ValidationError("suffix metadata receipt requires zero racecheck hazards")
-        if not math.isfinite(self.latency_ms) or self.latency_ms <= 0:
-            raise ValidationError("suffix metadata latency must be finite and positive")
-        if self.contains_ptx is not False:
-            raise ValidationError("suffix metadata implementation must not contain PTX")
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical(self.to_dict()).encode()).hexdigest()
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        SuffixMetadataProblem.from_inventory(item, target_arch=self.problem.target_arch)
-        return ProviderCapability.exact_for(
-            item, provider_id=2, abi_major=1, abi_minor=0,
-            provider_version=f"aginfer-aot-cuda=1;cuda-runtime={self.cuda_runtime_version};driver={self.cuda_driver_version}",
-            implementation_id=SUFFIX_METADATA_IMPLEMENTATION,
-            implementation_digest=self.implementation_sha256,
-            target_arch=self.problem.target_arch, supports_capture=True, workspace_bytes=0,
-        )
-
-    def payload(self) -> SuffixMetadataPayload:
-        return SuffixMetadataPayload(self.problem, self.implementation_bytes, self.implementation_sha256)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": SUFFIX_METADATA_RECEIPT_SCHEMA,
-            "problem": self.problem.to_dict(),
-            "implementation_sha256": self.implementation_sha256,
-            "implementation_bytes": self.implementation_bytes,
-            "cuda_compiler_version": self.cuda_compiler_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "cuda_driver_version": self.cuda_driver_version,
-            "normal_launches": self.normal_launches,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "capture_matches_normal": self.capture_matches_normal,
-            "full_outputs_exact": self.full_outputs_exact,
-            "hole_mask_negative_detected": self.hole_mask_negative_detected,
-            "racecheck_hazards": self.racecheck_hazards,
-            "latency_ms": self.latency_ms,
-            "contains_ptx": self.contains_ptx,
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,25 +155,25 @@ class SuffixMetadataPartialLowering:
         }
 
 
-def make_suffix_metadata_capabilities(inventory: LoweringInventory, receipt: SuffixMetadataValidationReceipt, *, target_arch: CudaArch) -> tuple[ProviderCapability, ...]:
-    if not (isinstance(receipt, SuffixMetadataValidationReceipt) or is_build_binding(receipt, SuffixMetadataProblem)):
-        raise ValidationError("suffix metadata receipt is invalid")
-    if receipt.problem.target_arch != target_arch:
-        raise ValidationError("suffix metadata receipt target differs from capability target")
+def make_suffix_metadata_capabilities(inventory: LoweringInventory, binding: BuildBinding, *, target_arch: CudaArch) -> tuple[ProviderCapability, ...]:
+    if not is_build_binding(binding, SuffixMetadataProblem):
+        raise ValidationError("suffix metadata binding is invalid")
+    if binding.problem.target_arch != target_arch:
+        raise ValidationError("suffix metadata binding target differs from capability target")
     result: dict[str, ProviderCapability] = {}
     for item in inventory.ops:
         try:
             SuffixMetadataProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         result.setdefault(capability.digest, capability)
     if not result:
-        raise ValidationError("suffix metadata receipt matched no inventory anchor")
+        raise ValidationError("suffix metadata binding matched no inventory anchor")
     return tuple(sorted(result.values(), key=lambda x: x.digest))
 
 
-def lower_suffix_metadata_commands(schedule: ExecutionSchedule, inventory: LoweringInventory, memory_plan: MemoryPlan, receipt: SuffixMetadataValidationReceipt, *, target_arch: CudaArch) -> SuffixMetadataPartialLowering:
+def lower_suffix_metadata_commands(schedule: ExecutionSchedule, inventory: LoweringInventory, memory_plan: MemoryPlan, binding: BuildBinding, *, target_arch: CudaArch) -> SuffixMetadataPartialLowering:
     inventory_sha = hashlib.sha256(dump_lowering_inventory(inventory).encode()).hexdigest()
     schedule_sha = hashlib.sha256(dump_execution_schedule(schedule).encode()).hexdigest()
     if schedule.inventory_sha256 != inventory_sha or memory_plan.schedule_sha256 != schedule_sha:
@@ -273,7 +182,7 @@ def lower_suffix_metadata_commands(schedule: ExecutionSchedule, inventory: Lower
         range(len(schedule.values))
     ):
         raise ValidationError("suffix metadata memory plan has incomplete value coverage")
-    capabilities = make_suffix_metadata_capabilities(inventory, receipt, target_arch=target_arch)
+    capabilities = make_suffix_metadata_capabilities(inventory, binding, target_arch=target_arch)
     by_site = {x.site_id: x for x in inventory.ops}
     by_index = {x.execution_index: x for x in schedule.ops}
     consumers: dict[int, list[ScheduledOp]] = {}
@@ -456,7 +365,7 @@ def lower_suffix_metadata_commands(schedule: ExecutionSchedule, inventory: Lower
         intermediates = {value_id for op in region for value_id in op.outputs} - {concat.outputs[0], final_add.outputs[0]}
         if intermediates & entry_outputs or fused.intersection(indices):
             raise ValidationError("suffix metadata region is public or overlaps")
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         commands.append(SuffixMetadataLoweredCommand(
             concat.execution_index, concat.site, indices,
             ProviderCommand(CommandTag.CUDA_KERNEL, capability.provider_id, capability.abi_major,
@@ -464,7 +373,7 @@ def lower_suffix_metadata_commands(schedule: ExecutionSchedule, inventory: Lower
                             (CommandOperand(pad_id, OperandAccess.READ),
                              CommandOperand(concat.outputs[0], OperandAccess.WRITE),
                              CommandOperand(final_add.outputs[0], OperandAccess.WRITE)),
-                            receipt.payload().to_bytes(), capture_safe=capability.supports_capture)))
+                            binding.payload().to_bytes(), capture_safe=capability.supports_capture)))
         fused.update(indices)
     if not commands:
         raise ValidationError("suffix metadata found no complete region")

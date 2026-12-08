@@ -17,7 +17,7 @@ therefore the bias length, exactly `N`.
 
 FP32 accumulation is the default. An offline payload may explicitly select
 `CUBLAS_COMPUTE_32F_FAST_TF32` for F32 tensors when the source precision
-contract permits it. Its algorithm and numerical receipt are separate from
+contract permits it. Its algorithm and numerical validation are separate from
 the FP32 form; the runtime never infers the mode from a model name or device.
 Existing FP32 payload bytes remain unchanged. BF16 with TF32 mode is refused.
 
@@ -84,32 +84,26 @@ The payload intentionally has no independent checksum. It is opaque content of
 a tagged command and is therefore covered by the command-stream body SHA-256;
 the future AIM section digest covers the command header as well. Changing a
 syntactically free algorithm field can still produce another syntactically valid
-payload, so only an offline receipt from the exact cuBLASLt version, target GPU,
-`cublasLtMatmulAlgoCheck`, a real launch, correctness comparison, and capture
-test may create a provider capability or executable command. Codec round trips
-alone are not that receipt.
+payload, so a codec round trip does not show that the algorithm is usable.
+Payloads come from the offline selector, which runs `cublasLtMatmulAlgoCheck` on
+the target GPU, and `Prepare` checks the algorithm again at load time. Numerical
+validation is a separate step on the finished AIM.
 
-## Validation receipt and partial lowering
+## Build binding and partial lowering
 
-`CublasLtValidationReceipt` is the fail-closed input from that offline probe. Its
-canonical record contains the exact 192-byte payload as lowercase hex and its
-SHA-256, exact CUDA driver/runtime identities, successful AlgoCheck, at least
-two normal launches with bit-identical output, bit-identical graph capture
-replay, at least 64 CPU samples, and the locked sampled error tolerance
-(`5e-4` for F32 and `5e-3` for BF16). Unknown, missing, or extra fields fail;
-false evidence flags, non-finite metrics, a relaxed tolerance, error above the
-gate, malformed payload, and a payload digest mismatch also fail.
+Each exact linear problem needs one `LinearBuildBinding`, which wraps its
+payload. Missing, extra or duplicate problems and a different target
+architecture are refused.
 
-One validated receipt can create one exact `ProviderCapability` for every
-static site with the same semantic signature. The capability uses provider ID
-1, ABI 1.0, and implementation ID `cublaslt.linear.bias.v1`. Its required
+One binding creates one exact `ProviderCapability` for every static site with
+the same semantic signature. The capability uses provider ID 1 and ABI 1.0. Its
 `implementation_digest` is the provider payload SHA-256, so the capability
 digest embedded in each command is bound to the selected algorithm and not just
 to its workspace size.
 
 `lower_cublaslt_linear_commands(...)` emits only the matching scheduled linear
 operations. Each command has numeric X/W/bias/Y operands with
-read/read/read/write access, the exact validated payload, shared workspace
+read/read/read/write access, the exact bound payload, shared workspace
 offset zero, and the exact capability digest. It reports elided memory-plan ops
 and every unhandled execution index separately. It deliberately does not emit a
 complete command stream while another scheduled operation remains unhandled.

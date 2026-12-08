@@ -15,11 +15,11 @@ from aginfer.providers import (
     VISION_ATTENTION_PAYLOAD,
     VisionAttentionPayload,
     VisionAttentionProblem,
-    VisionAttentionValidationReceipt,
     dump_vision_attention_partial_lowering,
     lower_vision_attention_commands,
     make_vision_attention_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -102,25 +102,9 @@ def _program(*, extra_query_consumer: bool = False) -> Program:
     )
 
 
-def _receipt() -> VisionAttentionValidationReceipt:
-    return VisionAttentionValidationReceipt(
-        VisionAttentionProblem(CudaArch.SM120),
-        IMPLEMENTATION_DIGEST,
-        48_608,
-        12_080,
-        12_080,
-        13_000,
-        2,
-        True,
-        True,
-        True,
-        True,
-        True,
-        0.9999999,
-        0.00001,
-        0.000005,
-        False,
-    )
+def _binding() -> BuildBinding:
+    problem = VisionAttentionProblem(CudaArch.SM120)
+    return BuildBinding((problem,), (VisionAttentionPayload(problem, 48_608, IMPLEMENTATION_DIGEST),))
 
 
 class AotVisionAttentionProviderTests(unittest.TestCase):
@@ -153,33 +137,18 @@ class AotVisionAttentionProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(FormatError, "fixed size"):
             VisionAttentionPayload.from_bytes(encoded[:-1])
 
-    def test_receipt_requires_correctness_capture_false_mask_and_no_ptx(self) -> None:
-        receipt = _receipt()
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("false_mask_uniform_verified", False, "false-mask"),
-            ("cosine", 0.9, "correctness gate"),
-            ("max_abs", 1.0, "correctness gate"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(
-                ValidationError, message
-            ):
-                dataclasses.replace(receipt, **{field: value})
-
     def test_region_lowering_fuses_all_transposes_mask_and_attention(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory_plan = build_memory_plan(schedule)
-        receipt = _receipt()
+        binding = _binding()
         capabilities = make_vision_attention_capabilities(
-            inventory, receipt, target_arch=CudaArch.SM120
+            inventory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 1)
         lowering = lower_vision_attention_commands(
-            schedule, inventory, memory_plan, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory_plan, binding, target_arch=CudaArch.SM120
         )
         self.assertTrue(lowering.complete)
         self.assertEqual(len(lowering.commands), 1)
@@ -200,7 +169,7 @@ class AotVisionAttentionProviderTests(unittest.TestCase):
         self.assertEqual(schedule.values[command.operands[0].value_id].type.shape, (1, 256, 16, 72))
         self.assertEqual(schedule.values[command.operands[3].value_id].type.shape, (1,))
         again = lower_vision_attention_commands(
-            schedule, inventory, memory_plan, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory_plan, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_vision_attention_partial_lowering(lowering),
@@ -217,7 +186,7 @@ class AotVisionAttentionProviderTests(unittest.TestCase):
                 schedule,
                 inventory,
                 memory_plan,
-                _receipt(),
+                _binding(),
                 target_arch=CudaArch.SM120,
             )
 

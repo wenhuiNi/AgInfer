@@ -20,6 +20,7 @@ from ..lowering.inventory import (
 from ..lowering.memory import MemoryPlan
 from ..lowering.schedule import ExecutionSchedule, ScheduledOp, dump_execution_schedule
 from ..schema import AOT_ARCHES, CudaArch
+from .build_binding import BuildBinding, is_build_binding
 
 
 VISION_ATTENTION_PAYLOAD_MAGIC = b"AIVAT1\0\0"
@@ -28,13 +29,7 @@ VISION_ATTENTION_SCHEMA_MINOR = 0
 VISION_ATTENTION_PAYLOAD = struct.Struct(
     "<8sHH" + "I" * 21 + "f" + "Q" * 6 + "32s12s"
 )
-VISION_ATTENTION_PROVIDER_ID = 2
-VISION_ATTENTION_PROVIDER_ABI_MAJOR = 1
-VISION_ATTENTION_PROVIDER_ABI_MINOR = 0
-VISION_ATTENTION_PROVIDER_VERSION = "aginfer-aot-cuda=1"
-VISION_ATTENTION_IMPLEMENTATION = "aginfer.vision_attention.f32_bshd.v1"
 VISION_ATTENTION_VARIANT = 1
-VISION_ATTENTION_RECEIPT_SCHEMA = "aginfer.vision-attention-validation.v1"
 VISION_ATTENTION_PARTIAL_LOWERING_SCHEMA = (
     "aginfer.vision-attention-partial-lowering.v1"
 )
@@ -89,18 +84,6 @@ class VisionAttentionProblem:
                 "AOT vision attention site is outside the F32 head-dim 72 envelope"
             )
         return cls(target_arch)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "target_arch": self.target_arch.name_string,
-            "query_key_value_bshd": [1, 256, 16, 72],
-            "mask_scalar": [1],
-            "output_bshd": [1, 256, 16, 72],
-            "dtype": "f32",
-            "mask_dtype": "bool",
-            "scale": 1.0 / math.sqrt(72.0),
-            "num_heads": 16,
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,112 +166,6 @@ class VisionAttentionPayload:
 
 
 @dataclass(frozen=True, slots=True)
-class VisionAttentionValidationReceipt:
-    problem: VisionAttentionProblem
-    implementation_sha256: str
-    implementation_bytes: int
-    cuda_compiler_version: int
-    cuda_runtime_version: int
-    cuda_driver_version: int
-    normal_launches: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    capture_matches_normal: bool
-    full_output_compared: bool
-    false_mask_uniform_verified: bool
-    cosine: float
-    max_abs: float
-    p99_abs: float
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.problem, VisionAttentionProblem):
-            raise ValidationError("AOT vision attention receipt problem is invalid")
-        _digest(self.implementation_sha256, "implementation SHA-256")
-        for value, label in (
-            (self.implementation_bytes, "implementation bytes"),
-            (self.cuda_compiler_version, "CUDA compiler version"),
-            (self.cuda_runtime_version, "CUDA runtime version"),
-            (self.cuda_driver_version, "CUDA driver version"),
-        ):
-            _positive(value, label)
-        if self.normal_launches < 2:
-            raise ValidationError("AOT vision attention receipt requires two normal launches")
-        for value, label in (
-            (self.normal_repeat_bit_exact, "normal repeat"),
-            (self.capture_replay_bit_exact, "capture replay"),
-            (self.capture_matches_normal, "capture/normal equality"),
-            (self.full_output_compared, "full-output comparison"),
-            (self.false_mask_uniform_verified, "false-mask dtype_min semantics"),
-        ):
-            if value is not True:
-                raise ValidationError(f"AOT vision attention receipt requires {label}")
-        if (
-            not math.isfinite(self.cosine)
-            or self.cosine < 0.99999
-            or not math.isfinite(self.max_abs)
-            or self.max_abs > 0.00025
-            or not math.isfinite(self.p99_abs)
-            or self.p99_abs > 0.000125
-        ):
-            raise ValidationError("AOT vision attention correctness gate failed")
-        if self.contains_ptx is not False:
-            raise ValidationError("AOT vision attention implementation must not contain PTX")
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical_json(self.to_dict()).encode()).hexdigest()
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        problem = VisionAttentionProblem.from_inventory(
-            item, target_arch=self.problem.target_arch
-        )
-        if problem != self.problem:
-            raise ValidationError("AOT vision attention receipt does not cover this problem")
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=VISION_ATTENTION_PROVIDER_ID,
-            abi_major=VISION_ATTENTION_PROVIDER_ABI_MAJOR,
-            abi_minor=VISION_ATTENTION_PROVIDER_ABI_MINOR,
-            provider_version=(
-                f"{VISION_ATTENTION_PROVIDER_VERSION};"
-                f"cuda-runtime={self.cuda_runtime_version};driver={self.cuda_driver_version}"
-            ),
-            implementation_id=VISION_ATTENTION_IMPLEMENTATION,
-            implementation_digest=self.implementation_sha256,
-            target_arch=self.problem.target_arch,
-            supports_capture=True,
-            workspace_bytes=0,
-        )
-
-    def payload(self) -> VisionAttentionPayload:
-        return VisionAttentionPayload(
-            self.problem, self.implementation_bytes, self.implementation_sha256
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": VISION_ATTENTION_RECEIPT_SCHEMA,
-            "problem": self.problem.to_dict(),
-            "implementation_sha256": self.implementation_sha256,
-            "implementation_bytes": self.implementation_bytes,
-            "cuda_compiler_version": self.cuda_compiler_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "cuda_driver_version": self.cuda_driver_version,
-            "normal_launches": self.normal_launches,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "capture_matches_normal": self.capture_matches_normal,
-            "full_output_compared": self.full_output_compared,
-            "false_mask_uniform_verified": self.false_mask_uniform_verified,
-            "cosine": self.cosine,
-            "max_abs": self.max_abs,
-            "p99_abs": self.p99_abs,
-            "contains_ptx": self.contains_ptx,
-        }
-
-
-@dataclass(frozen=True, slots=True)
 class VisionAttentionLoweredCommand:
     execution_index: int
     site: str
@@ -352,13 +229,15 @@ class VisionAttentionPartialLowering:
 
 def make_vision_attention_capabilities(
     inventory: LoweringInventory,
-    receipt: VisionAttentionValidationReceipt,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
-    if receipt.problem.target_arch != target_arch:
+    if not is_build_binding(binding, VisionAttentionProblem):
+        raise ValidationError("AOT vision attention binding is invalid")
+    if binding.problem.target_arch != target_arch:
         raise ValidationError(
-            "AOT vision attention receipt target differs from capability target"
+            "AOT vision attention binding target differs from capability target"
         )
     capabilities: dict[str, ProviderCapability] = {}
     matched = 0
@@ -369,11 +248,11 @@ def make_vision_attention_capabilities(
             VisionAttentionProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         capabilities.setdefault(capability.digest, capability)
         matched += 1
     if matched == 0:
-        raise ValidationError("AOT vision attention receipt matched no inventory sites")
+        raise ValidationError("AOT vision attention binding matched no inventory sites")
     return tuple(sorted(capabilities.values(), key=lambda item: item.digest))
 
 
@@ -381,7 +260,7 @@ def lower_vision_attention_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipt: VisionAttentionValidationReceipt,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> VisionAttentionPartialLowering:
@@ -397,7 +276,7 @@ def lower_vision_attention_commands(
         raise ValidationError("AOT vision attention memory plan has incomplete value coverage")
 
     capabilities = make_vision_attention_capabilities(
-        inventory, receipt, target_arch=target_arch
+        inventory, binding, target_arch=target_arch
     )
     inventory_by_site = {item.site_id: item for item in inventory.ops}
     ops_by_index = {item.execution_index: item for item in schedule.ops}
@@ -416,7 +295,7 @@ def lower_vision_attention_commands(
             VisionAttentionProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        supported[op.execution_index] = (op, receipt.capability_for(item))
+        supported[op.execution_index] = (op, binding.capability_for(item))
 
     commands: list[VisionAttentionLoweredCommand] = []
     fused: set[int] = set()
@@ -497,7 +376,7 @@ def lower_vision_attention_commands(
         ) + (execution_index, output_transpose.execution_index)
         if fused.intersection(fused_indices):
             raise ValidationError("AOT vision attention fused regions overlap")
-        payload = receipt.payload().to_bytes()
+        payload = binding.payload().to_bytes()
         commands.append(
             VisionAttentionLoweredCommand(
                 execution_index,

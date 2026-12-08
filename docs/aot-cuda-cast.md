@@ -56,13 +56,12 @@ memory is zero, and tensor byte-size multiplication is checked. Unknown
 kernel/dtype pairs, noncanonical launch geometry, invalid alignments, zero or
 unknown module identity, PTX, and nonzero reserved fields fail closed.
 
-## Receipt, capability, and native seam
+## Binding, capability, and native seam
 
-An `AotCastValidationReceipt` binds the exact CUBIN identity, CUDA driver and
-runtime versions, complete numeric problem set, exact symbol inventory, two
-normal launches per problem, full-output reference comparison, bit-exact
-normal repeat, and bit-exact CUDA Graph replay. Only a validated receipt may
-create capabilities or commands.
+Capabilities and commands are created from a `BuildBinding` that lists every
+exact cast problem in the program with its payload. Missing or extra problems
+are refused. The binding describes the build only; see
+[candidate compilation](candidate-compilation.md#bindings-are-not-validation).
 
 Capabilities use provider ID 2 and ABI 1.0. Tensor shape remains part of the
 exact `ProviderCapability`, while the kernel payload is shape-independent and

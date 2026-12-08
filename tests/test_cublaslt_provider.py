@@ -19,11 +19,11 @@ from aginfer.providers import (
     CublasLtDType,
     CublasLtLinearPayload,
     CublasLtLinearProblem,
-    CublasLtValidationReceipt,
     dump_cublaslt_partial_lowering,
     lower_cublaslt_linear_commands,
     make_cublaslt_capabilities,
 )
+from aginfer.providers.build_binding import LinearBuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -86,20 +86,8 @@ def _payload(*, dtype: DType = DType.BF16) -> CublasLtLinearPayload:
     )
 
 
-def _receipt(payload: CublasLtLinearPayload | None = None) -> CublasLtValidationReceipt:
-    selected = payload or _payload()
-    return CublasLtValidationReceipt(
-        payload=selected,
-        cuda_driver_version=13000,
-        cuda_runtime_version=12080,
-        algo_check=True,
-        normal_launches=2,
-        normal_repeat_bit_exact=True,
-        capture_replay_bit_exact=True,
-        sample_count=64,
-        max_abs=0.0001 if selected.problem.dtype == CublasLtDType.BF16 else 0.00001,
-        sample_tolerance=0.005 if selected.problem.dtype == CublasLtDType.BF16 else 0.0005,
-    )
+def _binding() -> LinearBuildBinding:
+    return LinearBuildBinding(_payload())
 
 
 def _two_linear_program() -> Program:
@@ -236,53 +224,21 @@ class CublasLtProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "alignment"):
             dataclasses.replace(_payload(), workspace_alignment=0)
 
-    def test_validation_receipt_is_strict_self_contained_and_digest_bound(self) -> None:
-        receipt = _receipt()
-        record = receipt.to_dict()
-        self.assertEqual(CublasLtValidationReceipt.from_dict(record), receipt)
-        self.assertEqual(record["payload_sha256"], receipt.payload_sha256)
-        self.assertEqual(len(record["payload_hex"]), 384)
-
-        for key, value, message in (
-            ("extra", True, "unknown or missing"),
-            ("algo_check", False, "AlgoCheck"),
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("sample_count", 63, "64 CPU"),
-            ("max_abs", 1.0, "correctness gate"),
-            ("sample_tolerance", 1.0, "unlocked"),
-        ):
-            invalid = dict(record)
-            invalid[key] = value
-            with self.subTest(key=key), self.assertRaisesRegex(ValidationError, message):
-                CublasLtValidationReceipt.from_dict(invalid)
-        missing = dict(record)
-        missing.pop("algo_check")
-        with self.assertRaisesRegex(ValidationError, "unknown or missing"):
-            CublasLtValidationReceipt.from_dict(missing)
-        bad_digest = dict(record)
-        bad_digest["payload_sha256"] = "1" * 64
-        with self.assertRaisesRegex(ValidationError, "digest does not match"):
-            CublasLtValidationReceipt.from_dict(bad_digest)
-        noncanonical = dict(record)
-        noncanonical["payload_hex"] = str(record["payload_hex"]).upper()
-        with self.assertRaisesRegex(ValidationError, "not canonical"):
-            CublasLtValidationReceipt.from_dict(noncanonical)
-
     def test_exact_capability_and_partial_commands_preserve_all_blockers(self) -> None:
         program = _two_linear_program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory_plan = build_memory_plan(schedule)
-        receipt = _receipt()
+        binding = _binding()
         capabilities = make_cublaslt_capabilities(
-            inventory, (receipt,), target_arch=CudaArch.SM120
+            inventory, (binding,), target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 1)
         capability = capabilities[0]
-        self.assertEqual(capability.implementation_digest, receipt.payload_sha256)
-        self.assertEqual(capability.implementation_id, "cublaslt.linear.bias.v1")
-        self.assertIn("cublaslt=120805", capability.provider_version)
+        self.assertEqual(
+            capability.implementation_digest,
+            hashlib.sha256(binding.payload.to_bytes()).hexdigest(),
+        )
 
         resolution = resolve_provider_capabilities(
             inventory, capabilities, target_arch=CudaArch.SM120, strict=False
@@ -295,7 +251,7 @@ class CublasLtProviderTests(unittest.TestCase):
             schedule,
             inventory,
             memory_plan,
-            (receipt,),
+            (binding,),
             target_arch=CudaArch.SM120,
         )
         self.assertFalse(lowering.complete)
@@ -307,7 +263,7 @@ class CublasLtProviderTests(unittest.TestCase):
         first = lowering.commands[0]
         self.assertEqual(first.execution_index, 0)
         self.assertEqual(first.command.capability_digest, capability.digest)
-        self.assertEqual(first.command.payload, receipt.payload.to_bytes())
+        self.assertEqual(first.command.payload, binding.payload.to_bytes())
         self.assertEqual(
             tuple(operand.access for operand in first.command.operands),
             (OperandAccess.READ, OperandAccess.READ, OperandAccess.READ, OperandAccess.WRITE),
@@ -320,7 +276,7 @@ class CublasLtProviderTests(unittest.TestCase):
             schedule,
             inventory,
             memory_plan,
-            (receipt,),
+            (binding,),
             target_arch=CudaArch.SM120,
         )
         self.assertEqual(
@@ -328,28 +284,28 @@ class CublasLtProviderTests(unittest.TestCase):
             dump_cublaslt_partial_lowering(second),
         )
 
-    def test_receipt_coverage_and_cross_stage_identity_fail_closed(self) -> None:
+    def test_binding_coverage_and_cross_stage_identity_fail_closed(self) -> None:
         program = _two_linear_program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory_plan = build_memory_plan(schedule)
-        receipt = _receipt()
+        binding = _binding()
         with self.assertRaisesRegex(ValidationError, "missing=1"):
             make_cublaslt_capabilities(inventory, (), target_arch=CudaArch.SM120)
         with self.assertRaisesRegex(ValidationError, "duplicate exact problem"):
             make_cublaslt_capabilities(
-                inventory, (receipt, receipt), target_arch=CudaArch.SM120
+                inventory, (binding, binding), target_arch=CudaArch.SM120
             )
         with self.assertRaisesRegex(ValidationError, "target does not match"):
             make_cublaslt_capabilities(
-                inventory, (receipt,), target_arch=CudaArch.SM89
+                inventory, (binding,), target_arch=CudaArch.SM89
             )
         with self.assertRaisesRegex(ValidationError, "memory plan does not match"):
             lower_cublaslt_linear_commands(
                 schedule,
                 inventory,
                 dataclasses.replace(memory_plan, schedule_sha256="1" * 64),
-                (receipt,),
+                (binding,),
                 target_arch=CudaArch.SM120,
             )
 

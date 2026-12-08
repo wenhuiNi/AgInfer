@@ -31,9 +31,7 @@ from ..schema import AOT_ARCHES, CudaArch
 
 PREFIX_INPUT_PAYLOAD_MAGIC = b"AIPIA1\0\0"
 PREFIX_INPUT_PAYLOAD = struct.Struct("<8sHH" + "I" * 20 + "Q" * 6 + "32s20s")
-PREFIX_INPUT_RECEIPT_SCHEMA = "aginfer.prefix-input-validation.v1"
 PREFIX_INPUT_PARTIAL_LOWERING_SCHEMA = "aginfer.prefix-input-partial-lowering.v1"
-PREFIX_INPUT_IMPLEMENTATION = "aginfer.prefix_input.f32_bf16.s968_d2048.v1"
 
 assert PREFIX_INPUT_PAYLOAD.size == 192
 
@@ -49,7 +47,6 @@ _LANGUAGE_BF16 = _sig("bf16", (1, 200, 2048))
 _LANGUAGE_F32 = _sig("f32", (1, 200, 2048))
 _PREFIX = _sig("f32", (1, 968, 2048))
 _MASK_SCALAR = _sig("bool", (1,))
-_IMAGE_MASK = _sig("bool", (1, 256))
 _TOKEN_MASK = _sig("bool", (1, 200))
 _PAD_MASK = _sig("bool", (1, 968))
 _PAD_I32 = _sig("i32", (1, 968))
@@ -80,16 +77,6 @@ class PrefixInputProblem:
                 "prefix input anchor is outside the delivered exact envelope"
             )
         return cls(target_arch)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "target_arch": self.target_arch.name_string,
-            "image_count": 3,
-            "image_tokens": 256,
-            "language_tokens": 200,
-            "width": 2048,
-            "vocabulary": 257152,
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,115 +146,6 @@ class PrefixInputPayload:
 
 
 @dataclass(frozen=True, slots=True)
-class PrefixInputValidationReceipt:
-    problem: PrefixInputProblem
-    implementation_sha256: str
-    implementation_bytes: int
-    cuda_compiler_version: int
-    cuda_runtime_version: int
-    cuda_driver_version: int
-    normal_launches: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    capture_matches_normal: bool
-    full_outputs_exact: bool
-    bf16_rounding_negative_detected: bool
-    mask_hole_negative_detected: bool
-    invalid_token_guarded: bool
-    racecheck_hazards: int
-    latency_ms: float
-    original_chain_latency_ms: float
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.problem, PrefixInputProblem):
-            raise ValidationError("prefix input receipt problem is invalid")
-        _digest(self.implementation_sha256, "implementation SHA-256")
-        for value, label in (
-            (self.implementation_bytes, "implementation bytes"),
-            (self.cuda_compiler_version, "CUDA compiler version"),
-            (self.cuda_runtime_version, "CUDA runtime version"),
-            (self.cuda_driver_version, "CUDA driver version"),
-        ):
-            _positive(value, label)
-        if self.normal_launches < 2:
-            raise ValidationError("prefix input receipt requires two normal launches")
-        for value, label in (
-            (self.normal_repeat_bit_exact, "normal repeat"),
-            (self.capture_replay_bit_exact, "capture replay"),
-            (self.capture_matches_normal, "capture/normal equality"),
-            (self.full_outputs_exact, "exact full outputs"),
-            (self.bf16_rounding_negative_detected, "BF16 rounding negative control"),
-            (self.mask_hole_negative_detected, "mask-hole negative control"),
-            (self.invalid_token_guarded, "invalid-token guard"),
-        ):
-            if value is not True:
-                raise ValidationError(f"prefix input receipt requires {label}")
-        if self.racecheck_hazards != 0:
-            raise ValidationError("prefix input receipt requires zero racecheck hazards")
-        if (
-            not math.isfinite(self.latency_ms)
-            or not math.isfinite(self.original_chain_latency_ms)
-            or self.latency_ms <= 0
-            or self.original_chain_latency_ms <= self.latency_ms
-        ):
-            raise ValidationError("prefix input latency evidence is invalid")
-        if self.contains_ptx is not False:
-            raise ValidationError("prefix input implementation must not contain PTX")
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical(self.to_dict()).encode()).hexdigest()
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        PrefixInputProblem.from_inventory(item, target_arch=self.problem.target_arch)
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=2,
-            abi_major=1,
-            abi_minor=0,
-            provider_version=(
-                f"aginfer-aot-cuda=1;cuda-runtime={self.cuda_runtime_version};"
-                f"driver={self.cuda_driver_version}"
-            ),
-            implementation_id=PREFIX_INPUT_IMPLEMENTATION,
-            implementation_digest=self.implementation_sha256,
-            target_arch=self.problem.target_arch,
-            supports_capture=True,
-            workspace_bytes=0,
-        )
-
-    def payload(self) -> PrefixInputPayload:
-        return PrefixInputPayload(
-            self.problem, self.implementation_bytes, self.implementation_sha256
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": PREFIX_INPUT_RECEIPT_SCHEMA,
-            "problem": self.problem.to_dict(),
-            "implementation_sha256": self.implementation_sha256,
-            "implementation_bytes": self.implementation_bytes,
-            "cuda_compiler_version": self.cuda_compiler_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "cuda_driver_version": self.cuda_driver_version,
-            "normal_launches": self.normal_launches,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "capture_matches_normal": self.capture_matches_normal,
-            "full_outputs_exact": self.full_outputs_exact,
-            "bf16_rounding_negative_detected": self.bf16_rounding_negative_detected,
-            "mask_hole_negative_detected": self.mask_hole_negative_detected,
-            "invalid_token_guarded": self.invalid_token_guarded,
-            "racecheck_hazards": self.racecheck_hazards,
-            "latency_ms": self.latency_ms,
-            "original_chain_latency_ms": self.original_chain_latency_ms,
-            "speedup": self.original_chain_latency_ms / self.latency_ms,
-            "contains_ptx": self.contains_ptx,
-        }
-
-
-@dataclass(frozen=True, slots=True)
 class PrefixInputLoweredCommand:
     execution_index: int
     site: str
@@ -331,24 +209,24 @@ class PrefixInputPartialLowering:
 
 def make_prefix_input_capabilities(
     inventory: LoweringInventory,
-    receipt: PrefixInputValidationReceipt | BuildBinding,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
-    if not (isinstance(receipt, PrefixInputValidationReceipt) or is_build_binding(receipt, PrefixInputProblem)):
-        raise ValidationError("prefix input receipt is invalid")
-    if receipt.problem.target_arch != target_arch:
-        raise ValidationError("prefix input receipt target differs from capability target")
+    if not is_build_binding(binding, PrefixInputProblem):
+        raise ValidationError("prefix input binding is invalid")
+    if binding.problem.target_arch != target_arch:
+        raise ValidationError("prefix input binding target differs from capability target")
     result: dict[str, ProviderCapability] = {}
     for item in inventory.ops:
         try:
             PrefixInputProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         result.setdefault(capability.digest, capability)
     if not result:
-        raise ValidationError("prefix input receipt matched no inventory anchor")
+        raise ValidationError("prefix input binding matched no inventory anchor")
     return tuple(sorted(result.values(), key=lambda item: item.digest))
 
 
@@ -356,7 +234,7 @@ def lower_prefix_input_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipt: PrefixInputValidationReceipt | BuildBinding,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> PrefixInputPartialLowering:
@@ -366,7 +244,7 @@ def lower_prefix_input_commands(
         raise ValidationError("prefix input stage identities do not match")
     if {item.value_id for item in memory_plan.allocations} != set(range(len(schedule.values))):
         raise ValidationError("prefix input memory plan has incomplete value coverage")
-    capabilities = make_prefix_input_capabilities(inventory, receipt, target_arch=target_arch)
+    capabilities = make_prefix_input_capabilities(inventory, binding, target_arch=target_arch)
     by_site = {item.site_id: item for item in inventory.ops}
     by_index = {item.execution_index: item for item in schedule.ops}
     consumers: dict[int, list[ScheduledOp]] = {}
@@ -544,7 +422,7 @@ def lower_prefix_input_commands(
         } - public_outputs
         if intermediates & entry_outputs or fused.intersection(indices):
             raise ValidationError("prefix input region is public or overlaps")
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         operands = tuple(
             CommandOperand(value_id, OperandAccess.READ)
             for value_id in (
@@ -574,7 +452,7 @@ def lower_prefix_input_commands(
                     capability.abi_minor,
                     capability.digest,
                     operands,
-                    receipt.payload().to_bytes(),
+                    binding.payload().to_bytes(),
                     capture_safe=capability.supports_capture,
                 ),
             )

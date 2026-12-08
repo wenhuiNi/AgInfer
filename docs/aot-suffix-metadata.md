@@ -34,7 +34,7 @@ size/SHA-256. `Prepare` validates architecture, module identity, symbol,
 bindings, sizes, alignment, and every pairwise overlap before constructing an
 executable command.
 
-Public tests cover Python/C++ payload agreement, strict receipt gates,
+Public tests cover Python/C++ payload agreement,
 deterministic 12-op region lowering, constant and consumer mutations, public
 intermediate rejection, and target mismatch. Target-device acceptance also
 requires complete outputs against the real E0 558-valid mask, a hole-mask

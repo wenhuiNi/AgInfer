@@ -40,11 +40,6 @@ CUBLASLT_OP_N = 0
 CUBLASLT_OP_T = 1
 CUBLASLT_ORDER_COLUMN = 0
 MAX_POINTER_ALIGNMENT = 1 << 20
-CUBLASLT_PROVIDER_ID = 1
-CUBLASLT_PROVIDER_ABI_MAJOR = 1
-CUBLASLT_PROVIDER_ABI_MINOR = 0
-CUBLASLT_IMPLEMENTATION_ID = "cublaslt.linear.bias.v1"
-CUBLASLT_RECEIPT_SCHEMA = "aginfer.cublaslt-validation.v1"
 CUBLASLT_PARTIAL_LOWERING_SCHEMA = "aginfer.cublaslt-partial-lowering.v1"
 
 assert CUBLASLT_LINEAR_PAYLOAD.size == 192
@@ -297,163 +292,6 @@ class CublasLtLinearPayload:
 
 
 @dataclass(frozen=True, slots=True)
-class CublasLtValidationReceipt:
-    payload: CublasLtLinearPayload
-    cuda_driver_version: int
-    cuda_runtime_version: int
-    algo_check: bool
-    normal_launches: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    sample_count: int
-    max_abs: float
-    sample_tolerance: float
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.payload, CublasLtLinearPayload):
-            raise ValidationError("cuBLASLt receipt payload is invalid")
-        _positive_uint(self.cuda_driver_version, 32, "CUDA driver version")
-        _positive_uint(self.cuda_runtime_version, 32, "CUDA runtime version")
-        if self.algo_check is not True:
-            raise ValidationError("cuBLASLt receipt requires a successful AlgoCheck")
-        if (
-            not isinstance(self.normal_launches, int)
-            or isinstance(self.normal_launches, bool)
-            or self.normal_launches < 2
-            or self.normal_launches > 2**32 - 1
-        ):
-            raise ValidationError("cuBLASLt receipt requires at least two normal launches")
-        if self.normal_repeat_bit_exact is not True:
-            raise ValidationError("cuBLASLt receipt requires bit-exact normal repeats")
-        if self.capture_replay_bit_exact is not True:
-            raise ValidationError("cuBLASLt receipt requires bit-exact capture replay")
-        if (
-            not isinstance(self.sample_count, int)
-            or isinstance(self.sample_count, bool)
-            or not 64 <= self.sample_count <= 2**32 - 1
-        ):
-            raise ValidationError("cuBLASLt receipt requires at least 64 CPU samples")
-        expected_tolerance = (
-            0.0005 if self.payload.problem.dtype == CublasLtDType.F32 else 0.005
-        )
-        for value, label in (
-            (self.max_abs, "max_abs"),
-            (self.sample_tolerance, "sample_tolerance"),
-        ):
-            if (
-                not isinstance(value, (int, float))
-                or isinstance(value, bool)
-                or not math.isfinite(value)
-                or value < 0
-            ):
-                raise ValidationError(f"cuBLASLt receipt {label} must be finite and non-negative")
-        if self.sample_tolerance != expected_tolerance:
-            raise ValidationError("cuBLASLt receipt uses an unlocked sample tolerance")
-        if self.max_abs > self.sample_tolerance:
-            raise ValidationError("cuBLASLt receipt exceeds its sampled correctness gate")
-
-    @property
-    def payload_sha256(self) -> str:
-        return hashlib.sha256(self.payload.to_bytes()).hexdigest()
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical_json(self.to_dict()).encode("utf-8")).hexdigest()
-
-    @property
-    def provider_version(self) -> str:
-        return (
-            f"cublaslt={self.payload.cublaslt_version};"
-            f"cuda-runtime={self.cuda_runtime_version};"
-            f"driver={self.cuda_driver_version}"
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": CUBLASLT_RECEIPT_SCHEMA,
-            "payload_hex": self.payload.to_bytes().hex(),
-            "payload_sha256": self.payload_sha256,
-            "cuda_driver_version": self.cuda_driver_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "algo_check": self.algo_check,
-            "normal_launches": self.normal_launches,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "sample_count": self.sample_count,
-            "max_abs": self.max_abs,
-            "sample_tolerance": self.sample_tolerance,
-        }
-
-    @classmethod
-    def from_dict(cls, value: object) -> "CublasLtValidationReceipt":
-        if not isinstance(value, dict) or set(value) != {
-            "schema",
-            "payload_hex",
-            "payload_sha256",
-            "cuda_driver_version",
-            "cuda_runtime_version",
-            "algo_check",
-            "normal_launches",
-            "normal_repeat_bit_exact",
-            "capture_replay_bit_exact",
-            "sample_count",
-            "max_abs",
-            "sample_tolerance",
-        }:
-            raise ValidationError("cuBLASLt receipt has unknown or missing fields")
-        if value["schema"] != CUBLASLT_RECEIPT_SCHEMA:
-            raise ValidationError("cuBLASLt receipt schema is unknown")
-        payload_hex = value["payload_hex"]
-        if not isinstance(payload_hex, str) or len(payload_hex) != 384:
-            raise ValidationError("cuBLASLt receipt payload_hex is invalid")
-        try:
-            payload_bytes = bytes.fromhex(payload_hex)
-        except ValueError as exc:
-            raise ValidationError("cuBLASLt receipt payload_hex is invalid") from exc
-        if payload_hex != payload_bytes.hex():
-            raise ValidationError("cuBLASLt receipt payload_hex is not canonical")
-        payload_sha256 = value["payload_sha256"]
-        _digest(payload_sha256, "cuBLASLt receipt payload_sha256")
-        if hashlib.sha256(payload_bytes).hexdigest() != payload_sha256:
-            raise ValidationError("cuBLASLt receipt payload digest does not match")
-        try:
-            payload = CublasLtLinearPayload.from_bytes(payload_bytes)
-        except FormatError as exc:
-            raise ValidationError(f"cuBLASLt receipt payload is invalid: {exc}") from exc
-        return cls(
-            payload=payload,
-            cuda_driver_version=value["cuda_driver_version"],  # type: ignore[arg-type]
-            cuda_runtime_version=value["cuda_runtime_version"],  # type: ignore[arg-type]
-            algo_check=value["algo_check"],  # type: ignore[arg-type]
-            normal_launches=value["normal_launches"],  # type: ignore[arg-type]
-            normal_repeat_bit_exact=value["normal_repeat_bit_exact"],  # type: ignore[arg-type]
-            capture_replay_bit_exact=value["capture_replay_bit_exact"],  # type: ignore[arg-type]
-            sample_count=value["sample_count"],  # type: ignore[arg-type]
-            max_abs=value["max_abs"],  # type: ignore[arg-type]
-            sample_tolerance=value["sample_tolerance"],  # type: ignore[arg-type]
-        )
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        expected = CublasLtLinearProblem.from_inventory(
-            item, target_arch=self.payload.problem.target_arch
-        )
-        if expected != self.payload.problem:
-            raise ValidationError("cuBLASLt receipt problem does not match inventory site")
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=CUBLASLT_PROVIDER_ID,
-            abi_major=CUBLASLT_PROVIDER_ABI_MAJOR,
-            abi_minor=CUBLASLT_PROVIDER_ABI_MINOR,
-            provider_version=self.provider_version,
-            implementation_id=CUBLASLT_IMPLEMENTATION_ID,
-            implementation_digest=self.payload_sha256,
-            target_arch=self.payload.problem.target_arch,
-            supports_capture=True,
-            workspace_bytes=self.payload.workspace_bytes,
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class CublasLtLoweredCommand:
     execution_index: int
     site: str
@@ -522,7 +360,7 @@ class CublasLtPartialLowering:
 
 def make_cublaslt_capabilities(
     inventory: LoweringInventory,
-    receipts: Iterable[CublasLtValidationReceipt],
+    bindings: Iterable[LinearBuildBinding],
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
@@ -530,17 +368,17 @@ def make_cublaslt_capabilities(
         raise ValidationError("cuBLASLt capability construction requires a LoweringInventory")
     if not isinstance(target_arch, CudaArch):
         raise ValidationError("cuBLASLt capability target_arch must be a CudaArch")
-    receipt_records = tuple(receipts)
-    if not all(isinstance(item, (CublasLtValidationReceipt, LinearBuildBinding)) for item in receipt_records):
-        raise ValidationError("cuBLASLt capability input contains an invalid receipt")
-    receipt_by_problem: dict[CublasLtLinearProblem, CublasLtValidationReceipt] = {}
-    for receipt in receipt_records:
-        problem = receipt.payload.problem
+    binding_records = tuple(bindings)
+    if not all(isinstance(item, LinearBuildBinding) for item in binding_records):
+        raise ValidationError("cuBLASLt capability input contains an invalid binding")
+    binding_by_problem: dict[CublasLtLinearProblem, LinearBuildBinding] = {}
+    for binding in binding_records:
+        problem = binding.payload.problem
         if problem.target_arch != target_arch:
-            raise ValidationError("cuBLASLt receipt target does not match capability target")
-        if problem in receipt_by_problem:
-            raise ValidationError("cuBLASLt receipts contain a duplicate exact problem")
-        receipt_by_problem[problem] = receipt
+            raise ValidationError("cuBLASLt binding target does not match capability target")
+        if problem in binding_by_problem:
+            raise ValidationError("cuBLASLt bindings contain a duplicate exact problem")
+        binding_by_problem[problem] = binding
 
     sites_by_problem: dict[CublasLtLinearProblem, list[InventoryOp]] = {}
     for item in inventory.ops:
@@ -551,14 +389,14 @@ def make_cublaslt_capabilities(
         ):
             problem = CublasLtLinearProblem.from_inventory(item, target_arch=target_arch)
             sites_by_problem.setdefault(problem, []).append(item)
-    missing = set(sites_by_problem) - set(receipt_by_problem)
-    extra = set(receipt_by_problem) - set(sites_by_problem)
+    missing = set(sites_by_problem) - set(binding_by_problem)
+    extra = set(binding_by_problem) - set(sites_by_problem)
     if missing or extra:
         raise ValidationError(
-            f"cuBLASLt receipt coverage mismatch: missing={len(missing)} extra={len(extra)}"
+            f"cuBLASLt binding coverage mismatch: missing={len(missing)} extra={len(extra)}"
         )
     capabilities = tuple(
-        receipt_by_problem[problem].capability_for(
+        binding_by_problem[problem].capability_for(
             sorted(sites_by_problem[problem], key=lambda item: item.site_id)[0]
         )
         for problem in sorted(
@@ -573,7 +411,7 @@ def lower_cublaslt_linear_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipts: Iterable[CublasLtValidationReceipt],
+    bindings: Iterable[LinearBuildBinding],
     *,
     target_arch: CudaArch,
 ) -> CublasLtPartialLowering:
@@ -590,21 +428,21 @@ def lower_cublaslt_linear_commands(
     if memory_plan.schedule_sha256 != schedule_sha256:
         raise ValidationError("cuBLASLt lowering memory plan does not match its schedule")
 
-    receipt_records = tuple(receipts)
+    binding_records = tuple(bindings)
     capabilities = make_cublaslt_capabilities(
-        inventory, receipt_records, target_arch=target_arch
+        inventory, binding_records, target_arch=target_arch
     )
-    receipt_by_problem = {item.payload.problem: item for item in receipt_records}
+    binding_by_problem = {item.payload.problem: item for item in binding_records}
     capability_by_problem: dict[CublasLtLinearProblem, ProviderCapability] = {}
     inventory_by_site = {item.site_id: item for item in inventory.ops}
-    for problem, receipt in receipt_by_problem.items():
+    for problem, binding in binding_by_problem.items():
         site = next(
             item
             for item in inventory.ops
             if item.opcode == "linear"
             and CublasLtLinearProblem.from_inventory(item, target_arch=target_arch) == problem
         )
-        capability_by_problem[problem] = receipt.capability_for(site)
+        capability_by_problem[problem] = binding.capability_for(site)
     allocation_ids = {item.value_id for item in memory_plan.allocations}
     if allocation_ids != set(range(len(schedule.values))):
         raise ValidationError("cuBLASLt lowering memory plan has incomplete value coverage")
@@ -622,7 +460,7 @@ def lower_cublaslt_linear_commands(
         if item is None:
             raise ValidationError("cuBLASLt schedule site is absent from inventory")
         problem = CublasLtLinearProblem.from_inventory(item, target_arch=target_arch)
-        receipt = receipt_by_problem[problem]
+        binding = binding_by_problem[problem]
         capability = capability_by_problem[problem]
         actual_inputs = tuple(schedule.values[value_id].type for value_id in op.inputs)
         actual_outputs = tuple(schedule.values[value_id].type for value_id in op.outputs)
@@ -630,7 +468,7 @@ def lower_cublaslt_linear_commands(
             raise ValidationError("cuBLASLt scheduled operand types differ from inventory")
         if len(op.inputs) != 3 or len(op.outputs) != 1:
             raise ValidationError("cuBLASLt scheduled linear has invalid arity")
-        payload = receipt.payload.to_bytes()
+        payload = binding.payload.to_bytes()
         if hashlib.sha256(payload).hexdigest() != capability.implementation_digest:
             raise ValidationError("cuBLASLt capability does not bind its provider payload")
         commands.append(
@@ -668,7 +506,7 @@ def lower_cublaslt_linear_commands(
         elided_execution_indices=tuple(sorted(elided)),
         unhandled_execution_indices=tuple(unhandled),
         workspace_bytes=max(
-            (receipt.payload.workspace_bytes for receipt in receipt_records), default=0
+            (binding.payload.workspace_bytes for binding in binding_records), default=0
         ),
     )
 

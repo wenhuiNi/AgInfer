@@ -15,11 +15,11 @@ from aginfer.providers import (
     LAYER_NORM_PAYLOAD,
     LayerNormPayload,
     LayerNormProblem,
-    LayerNormValidationReceipt,
     dump_layer_norm_partial_lowering,
     lower_layer_norm_commands,
     make_layer_norm_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -55,25 +55,9 @@ def _program() -> Program:
     )
 
 
-def _receipt() -> LayerNormValidationReceipt:
-    return LayerNormValidationReceipt(
-        LayerNormProblem(CudaArch.SM120),
-        IMPLEMENTATION_DIGEST,
-        64_000,
-        12_080,
-        12_080,
-        13_000,
-        2,
-        True,
-        True,
-        True,
-        True,
-        0,
-        0.9999999,
-        0.00001,
-        0.000005,
-        False,
-    )
+def _binding() -> BuildBinding:
+    problem = LayerNormProblem(CudaArch.SM120)
+    return BuildBinding((problem,), (LayerNormPayload(problem, 64_000, IMPLEMENTATION_DIGEST),))
 
 
 class AotLayerNormProviderTests(unittest.TestCase):
@@ -106,33 +90,18 @@ class AotLayerNormProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(FormatError, "fixed size"):
             LayerNormPayload.from_bytes(encoded[:-1])
 
-    def test_receipt_requires_correctness_capture_racecheck_and_no_ptx(self) -> None:
-        receipt = _receipt()
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("racecheck_hazards", 1, "zero racecheck"),
-            ("cosine", 0.9, "correctness gate"),
-            ("max_abs", 1.0, "correctness gate"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(
-                ValidationError, message
-            ):
-                dataclasses.replace(receipt, **{field: value})
-
     def test_exact_lowering_is_deterministic(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory_plan = build_memory_plan(schedule)
-        receipt = _receipt()
+        binding = _binding()
         capabilities = make_layer_norm_capabilities(
-            inventory, receipt, target_arch=CudaArch.SM120
+            inventory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 1)
         lowering = lower_layer_norm_commands(
-            schedule, inventory, memory_plan, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory_plan, binding, target_arch=CudaArch.SM120
         )
         self.assertTrue(lowering.complete)
         self.assertEqual(len(lowering.commands), 1)
@@ -147,7 +116,7 @@ class AotLayerNormProviderTests(unittest.TestCase):
             ),
         )
         again = lower_layer_norm_commands(
-            schedule, inventory, memory_plan, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory_plan, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_layer_norm_partial_lowering(lowering),

@@ -25,7 +25,7 @@ overlap.
 
 Public tests compare every row with the ProgramIR reference, prove that a
 contiguous-prefix interpretation is wrong, cover payload corruption, exact
-matching, terminal-output refusal, receipt gates and deterministic lowering.
+matching, terminal-output refusal and deterministic lowering.
 Target-device acceptance reads the frozen E0 padded and seven-dimensional
 normalized action tensors, requires all 350 outputs, repeat and CUDA Graph
 replay to be bit exact, zero racecheck hazards, bounds/alias/architecture/module

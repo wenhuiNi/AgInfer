@@ -181,13 +181,12 @@ See [cuBLASLt payload](cublaslt-linear.md) and
 The three attention operations remain two library GEMMs plus one softmax
 launch, not a single fused kernel.
 
-## Descriptions are not validation receipts
+## Bindings are not validation
 
-`BuildBinding` / `LinearBuildBinding` explicitly describe **unvalidated**
-candidate implementations. They contain no measured outputs or timings and
-produce capabilities with capture support false. Existing measured receipt
-classes retain their stricter validation rules. Structural matchers are shared;
-the compiler never fabricates a successful receipt to call a matcher.
+Providers create capabilities and commands from `BuildBinding` /
+`LinearBuildBinding`. These describe **unvalidated** candidate implementations:
+they contain no measured outputs or timings and produce capabilities with
+capture support false.
 
 Each used command capability binds its exact payload digest. The manifest
 additionally binds checkpoint assets, compiler Python sources, kernel build
@@ -199,7 +198,7 @@ the build identity; identical fixed inputs produce reproducible artifacts.
 Compilation emits `unvalidated_candidate` / `validation.status=not_run` even
 when a similar previous model passed. Actual model validation is a separate
 same-input/same-noise comparison, with execution counts and negative controls,
-bound to the **new artifact's raw-file SHA-256**. Do not transfer an old receipt
+bound to the **new artifact's raw-file SHA-256**. Do not transfer old results
 to a different module or claim numerical success from compilation alone.
 
 ## What verify proves

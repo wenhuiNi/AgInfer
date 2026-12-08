@@ -25,18 +25,13 @@ from ..lowering.schedule import (
     dump_execution_schedule,
 )
 from ..schema import AOT_ARCHES, CudaArch
+from .build_binding import BuildBinding, is_build_binding
 
 
 PREFIX_KV_STORE_PAYLOAD_MAGIC = b"AIKVS1\0\0"
 PREFIX_KV_STORE_SCHEMA_MAJOR = 1
 PREFIX_KV_STORE_SCHEMA_MINOR = 0
 PREFIX_KV_STORE_PAYLOAD = struct.Struct("<8sHH" + "I" * 20 + "Q" * 6 + "32s20s")
-PREFIX_KV_STORE_PROVIDER_ID = 2
-PREFIX_KV_STORE_PROVIDER_ABI_MAJOR = 1
-PREFIX_KV_STORE_PROVIDER_ABI_MINOR = 0
-PREFIX_KV_STORE_PROVIDER_VERSION = "aginfer-aot-cuda=1"
-PREFIX_KV_STORE_IMPLEMENTATION = "aginfer.prefix_kv_store.bf16.h1.s968.d256.v1"
-PREFIX_KV_STORE_RECEIPT_SCHEMA = "aginfer.prefix-kv-store-validation.v1"
 PREFIX_KV_STORE_PARTIAL_LOWERING_SCHEMA = "aginfer.prefix-kv-store-partial-lowering.v1"
 PREFIX_KV_STORE_VARIANT = 1
 
@@ -89,15 +84,6 @@ class PrefixKvStoreProblem:
                 "prefix KV store anchor is outside the delivered exact envelope"
             )
         return cls(target_arch)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "target_arch": self.target_arch.name_string,
-            "key_bhsd": [1, 1, 968, 256],
-            "value_bshd": [1, 968, 1, 256],
-            "state_kv_bhsd": [1, 1, 968, 256],
-            "dtype": "bf16",
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,104 +156,6 @@ class PrefixKvStorePayload:
 
 
 @dataclass(frozen=True, slots=True)
-class PrefixKvStoreValidationReceipt:
-    problem: PrefixKvStoreProblem
-    implementation_sha256: str
-    implementation_bytes: int
-    cuda_compiler_version: int
-    cuda_runtime_version: int
-    cuda_driver_version: int
-    normal_launches: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    capture_matches_normal: bool
-    full_states_bit_exact: bool
-    racecheck_hazards: int
-    latency_ms: float
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.problem, PrefixKvStoreProblem):
-            raise ValidationError("prefix KV store receipt problem is invalid")
-        _digest(self.implementation_sha256, "implementation SHA-256")
-        for value, label in (
-            (self.implementation_bytes, "implementation bytes"),
-            (self.cuda_compiler_version, "CUDA compiler version"),
-            (self.cuda_runtime_version, "CUDA runtime version"),
-            (self.cuda_driver_version, "CUDA driver version"),
-        ):
-            _positive(value, label)
-        if self.normal_launches < 2:
-            raise ValidationError("prefix KV store receipt requires two normal launches")
-        for value, label in (
-            (self.normal_repeat_bit_exact, "normal repeat"),
-            (self.capture_replay_bit_exact, "capture replay"),
-            (self.capture_matches_normal, "capture/normal equality"),
-            (self.full_states_bit_exact, "bit-exact full states"),
-        ):
-            if value is not True:
-                raise ValidationError(f"prefix KV store receipt requires {label}")
-        if self.racecheck_hazards != 0:
-            raise ValidationError("prefix KV store receipt requires zero racecheck hazards")
-        if not math.isfinite(self.latency_ms) or self.latency_ms <= 0:
-            raise ValidationError(
-                "prefix KV store receipt latency must be finite and positive"
-            )
-        if self.contains_ptx is not False:
-            raise ValidationError("prefix KV store implementation must not contain PTX")
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical_json(self.to_dict()).encode()).hexdigest()
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        problem = PrefixKvStoreProblem.from_inventory(
-            item, target_arch=self.problem.target_arch
-        )
-        if problem != self.problem:
-            raise ValidationError("prefix KV store receipt does not cover this problem")
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=PREFIX_KV_STORE_PROVIDER_ID,
-            abi_major=PREFIX_KV_STORE_PROVIDER_ABI_MAJOR,
-            abi_minor=PREFIX_KV_STORE_PROVIDER_ABI_MINOR,
-            provider_version=(
-                f"{PREFIX_KV_STORE_PROVIDER_VERSION};"
-                f"cuda-runtime={self.cuda_runtime_version};driver={self.cuda_driver_version}"
-            ),
-            implementation_id=PREFIX_KV_STORE_IMPLEMENTATION,
-            implementation_digest=self.implementation_sha256,
-            target_arch=self.problem.target_arch,
-            supports_capture=True,
-            workspace_bytes=0,
-        )
-
-    def payload(self) -> PrefixKvStorePayload:
-        return PrefixKvStorePayload(
-            self.problem, self.implementation_bytes, self.implementation_sha256
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": PREFIX_KV_STORE_RECEIPT_SCHEMA,
-            "problem": self.problem.to_dict(),
-            "implementation_sha256": self.implementation_sha256,
-            "implementation_bytes": self.implementation_bytes,
-            "cuda_compiler_version": self.cuda_compiler_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "cuda_driver_version": self.cuda_driver_version,
-            "normal_launches": self.normal_launches,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "capture_matches_normal": self.capture_matches_normal,
-            "full_states_bit_exact": self.full_states_bit_exact,
-            "racecheck_hazards": self.racecheck_hazards,
-            "latency_ms": self.latency_ms,
-            "contains_ptx": self.contains_ptx,
-        }
-
-
-@dataclass(frozen=True, slots=True)
 class PrefixKvStoreLoweredCommand:
     execution_index: int
     site: str
@@ -331,12 +219,14 @@ class PrefixKvStorePartialLowering:
 
 def make_prefix_kv_store_capabilities(
     inventory: LoweringInventory,
-    receipt: PrefixKvStoreValidationReceipt,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
-    if receipt.problem.target_arch != target_arch:
-        raise ValidationError("prefix KV store receipt target differs from capability target")
+    if not is_build_binding(binding, PrefixKvStoreProblem):
+        raise ValidationError("prefix KV store binding is invalid")
+    if binding.problem.target_arch != target_arch:
+        raise ValidationError("prefix KV store binding target differs from capability target")
     capabilities: dict[str, ProviderCapability] = {}
     for item in inventory.ops:
         if item.opcode != "transpose":
@@ -345,10 +235,10 @@ def make_prefix_kv_store_capabilities(
             PrefixKvStoreProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         capabilities.setdefault(capability.digest, capability)
     if not capabilities:
-        raise ValidationError("prefix KV store receipt matched no inventory anchor")
+        raise ValidationError("prefix KV store binding matched no inventory anchor")
     return tuple(sorted(capabilities.values(), key=lambda item: item.digest))
 
 
@@ -356,7 +246,7 @@ def lower_prefix_kv_store_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipt: PrefixKvStoreValidationReceipt,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> PrefixKvStorePartialLowering:
@@ -374,7 +264,7 @@ def lower_prefix_kv_store_commands(
         raise ValidationError("prefix KV store memory plan has incomplete value coverage")
 
     capabilities = make_prefix_kv_store_capabilities(
-        inventory, receipt, target_arch=target_arch
+        inventory, binding, target_arch=target_arch
     )
     inventory_by_site = {item.site_id: item for item in inventory.ops}
     ops_by_index = {item.execution_index: item for item in schedule.ops}
@@ -481,7 +371,7 @@ def lower_prefix_kv_store_commands(
         fused_indices = (key_write.execution_index, value_write.execution_index)
         if fused.intersection(fused_indices):
             raise ValidationError("prefix KV store fused regions overlap")
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         commands.append(
             PrefixKvStoreLoweredCommand(
                 key_write.execution_index,
@@ -499,7 +389,7 @@ def lower_prefix_kv_store_commands(
                         CommandOperand(key_state, OperandAccess.WRITE),
                         CommandOperand(value_state, OperandAccess.WRITE),
                     ),
-                    payload=receipt.payload().to_bytes(),
+                    payload=binding.payload().to_bytes(),
                     capture_safe=capability.supports_capture,
                 ),
             )

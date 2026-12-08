@@ -119,7 +119,7 @@ def lower_projection_splits(schedule, module_bytes, module_sha256, *, target_arc
         cap = ProviderCapability(2, 1, 0, 'aginfer-aot-cuda=1', f'aginfer.projection_split.{source.dtype}.v1',
             hashlib.sha256(payload).hexdigest(), target_arch, LoweringKind.MEMORY,
             'split_projection', (source,), output_types, (('axis', 2), ('widths', widths)), False, 0)
-        # A candidate capability is not a manufactured capture/numerical receipt.
+        # A candidate capability claims neither capture support nor numerical results.
         command = ProviderCommand(CommandTag.CUDA_KERNEL, 2, 1, 0, cap.digest,
             (CommandOperand(value_id, OperandAccess.READ),) + tuple(CommandOperand(op.outputs[0], OperandAccess.WRITE) for op in group),
             payload, 0, 0, False)

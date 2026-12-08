@@ -45,8 +45,8 @@ mechanism retains state-read receipts and checks state dependencies.
 
 Coverage is transferred through `placements_from_partial_lowering`, including
 any shared producers. Unused intermediate allocation disappears in the existing
-command-driven liveness pass. Capability registration remains a candidate, not a
-manufactured numerical or capture receipt.
+command-driven liveness pass. Capability registration remains a candidate and
+claims neither numerical results nor capture support.
 
 C++ Prepare validates the exact operand count, four-read/three-write access,
 byte spans, 16-byte alignment, output overlaps, SM89 and CUBIN identity. Read-only

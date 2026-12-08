@@ -1,8 +1,7 @@
-"""Explicit, unvalidated build descriptions, separate from measured receipts.
+"""Build descriptions: the exact problems a build covers and their payloads.
 
 A binding permits compilation of a candidate. It never asserts correctness,
-capture support, timing, or that a kernel was executed. Existing validation
-receipts keep their stronger contracts.
+capture support, timing, or that a kernel was executed.
 """
 from dataclasses import dataclass
 import hashlib

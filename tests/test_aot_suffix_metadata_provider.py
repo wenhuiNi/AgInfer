@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import dataclasses
 import unittest
 
 from aginfer.errors import FormatError, ValidationError
@@ -15,11 +14,11 @@ from aginfer.providers import (
     SUFFIX_METADATA_PAYLOAD,
     SuffixMetadataPayload,
     SuffixMetadataProblem,
-    SuffixMetadataValidationReceipt,
     dump_suffix_metadata_partial_lowering,
     lower_suffix_metadata_commands,
     make_suffix_metadata_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -153,24 +152,9 @@ def _program(
     )
 
 
-def _receipt() -> SuffixMetadataValidationReceipt:
-    return SuffixMetadataValidationReceipt(
-        SuffixMetadataProblem(CudaArch.SM120),
-        IMPLEMENTATION_DIGEST,
-        132_000,
-        12_080,
-        12_080,
-        13_000,
-        2,
-        True,
-        True,
-        True,
-        True,
-        True,
-        0,
-        0.002,
-        False,
-    )
+def _binding() -> BuildBinding:
+    problem = SuffixMetadataProblem(CudaArch.SM120)
+    return BuildBinding((problem,), (SuffixMetadataPayload(problem, 132_000, IMPLEMENTATION_DIGEST),))
 
 
 class AotSuffixMetadataProviderTests(unittest.TestCase):
@@ -188,34 +172,18 @@ class AotSuffixMetadataProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(FormatError, "fixed size"):
             SuffixMetadataPayload.from_bytes(encoded[:-1])
 
-    def test_receipt_requires_exact_hole_capture_racecheck_and_no_ptx(self) -> None:
-        receipt = _receipt()
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("full_outputs_exact", False, "exact full outputs"),
-            ("hole_mask_negative_detected", False, "hole-mask"),
-            ("racecheck_hazards", 1, "zero racecheck"),
-            ("latency_ms", 0.0, "finite and positive"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(
-                ValidationError, message
-            ):
-                dataclasses.replace(receipt, **{field: value})
-
     def test_exact_region_lowering_replaces_twelve_ops(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory = build_memory_plan(schedule)
-        receipt = _receipt()
+        binding = _binding()
         capabilities = make_suffix_metadata_capabilities(
-            inventory, receipt, target_arch=CudaArch.SM120
+            inventory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 1)
         lowering = lower_suffix_metadata_commands(
-            schedule, inventory, memory, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(lowering.commands), 1)
         self.assertEqual(len(lowering.fused_execution_indices), 12)
@@ -228,7 +196,7 @@ class AotSuffixMetadataProviderTests(unittest.TestCase):
             (1, 968),
         )
         again = lower_suffix_metadata_commands(
-            schedule, inventory, memory, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_suffix_metadata_partial_lowering(lowering),
@@ -252,13 +220,13 @@ class AotSuffixMetadataProviderTests(unittest.TestCase):
                     schedule,
                     inventory,
                     memory,
-                    _receipt(),
+                    _binding(),
                     target_arch=CudaArch.SM120,
                 )
         inventory = build_lowering_inventory(_program())
         with self.assertRaisesRegex(ValidationError, "target differs"):
             make_suffix_metadata_capabilities(
-                inventory, _receipt(), target_arch=CudaArch.SM110
+                inventory, _binding(), target_arch=CudaArch.SM110
             )
 
 

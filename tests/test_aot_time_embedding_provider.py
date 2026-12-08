@@ -28,11 +28,11 @@ from aginfer.providers import (
     TIME_EMBEDDING_PAYLOAD,
     TimeEmbeddingPayload,
     TimeEmbeddingProblem,
-    TimeEmbeddingValidationReceipt,
     dump_time_embedding_partial_lowering,
     lower_time_embedding_commands,
     make_time_embedding_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -68,29 +68,10 @@ def _program(*, dimension: int = 1024, minimum: float = 0.004) -> Program:
     )
 
 
-def _receipt() -> TimeEmbeddingValidationReceipt:
+def _binding() -> BuildBinding:
     item = build_lowering_inventory(_program()).ops[0]
-    return TimeEmbeddingValidationReceipt(
-        TimeEmbeddingProblem.from_inventory(item, target_arch=CudaArch.SM120),
-        MODULE_DIGEST,
-        153_000,
-        12_080,
-        12_080,
-        13_000,
-        2,
-        True,
-        True,
-        True,
-        True,
-        True,
-        0,
-        1.0,
-        0.0,
-        0.0,
-        0.002,
-        0.006,
-        False,
-    )
+    problem = TimeEmbeddingProblem.from_inventory(item, target_arch=CudaArch.SM120)
+    return BuildBinding((problem,), (TimeEmbeddingPayload(problem, 153_000, MODULE_DIGEST),))
 
 
 class AotTimeEmbeddingProviderTests(unittest.TestCase):
@@ -147,31 +128,14 @@ class AotTimeEmbeddingProviderTests(unittest.TestCase):
                 inventory.ops[0], target_arch=CudaArch.SM110
             )
 
-    def test_receipt_locks_full_output_f64_semantics_capture_and_latency(self) -> None:
-        receipt = _receipt()
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("full_output_compared", False, "full-output"),
-            ("f64_period_negative_detected", False, "F64-period"),
-            ("racecheck_hazards", 1, "zero racecheck"),
-            ("max_abs", 0.01, "correctness gate"),
-            ("reference_chain_latency_ms", 0.001, "latency evidence"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(
-                ValidationError, message
-            ):
-                dataclasses.replace(receipt, **{field: value})
-
     def test_capability_and_command_lowering_are_deterministic(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory = build_memory_plan(schedule)
-        receipt = _receipt()
+        binding = _binding()
         capabilities = make_time_embedding_capabilities(
-            inventory, receipt, target_arch=CudaArch.SM120
+            inventory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 1)
         self.assertTrue(
@@ -180,7 +144,7 @@ class AotTimeEmbeddingProviderTests(unittest.TestCase):
             ).complete
         )
         lowering = lower_time_embedding_commands(
-            schedule, inventory, memory, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory, binding, target_arch=CudaArch.SM120
         )
         self.assertTrue(lowering.complete)
         self.assertEqual(len(lowering.commands), 1)
@@ -189,7 +153,7 @@ class AotTimeEmbeddingProviderTests(unittest.TestCase):
             (OperandAccess.READ, OperandAccess.WRITE),
         )
         again = lower_time_embedding_commands(
-            schedule, inventory, memory, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_time_embedding_partial_lowering(lowering),
@@ -200,7 +164,7 @@ class AotTimeEmbeddingProviderTests(unittest.TestCase):
                 schedule,
                 inventory,
                 dataclasses.replace(memory, schedule_sha256="1" * 64),
-                receipt,
+                binding,
                 target_arch=CudaArch.SM120,
             )
 

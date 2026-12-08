@@ -25,7 +25,7 @@ flags or remove an intermediate rounding. The fixed 128-byte `AIGMU1` payload
 binds SM89, element count and module identity. Bind checks access, size,
 alignment and output/input overlap. Inputs may alias each other, but output
 may overlap neither input. Capture records one native launch; candidate build
-capabilities are not promoted to validated receipts by the compiler.
+capabilities are never marked as validated by the compiler.
 
 ## Acceptance and scope
 

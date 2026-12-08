@@ -29,11 +29,6 @@ ROPE_PAYLOAD_MAGIC = b"AIROP1\0\0"
 ROPE_SCHEMA_MAJOR = 1
 ROPE_SCHEMA_MINOR = 0
 ROPE_PAYLOAD = struct.Struct("<8sHH" + "I" * 24 + "f" + "Q" * 4 + "32s16s")
-ROPE_PROVIDER_ID = 2
-ROPE_PROVIDER_ABI_MAJOR = 1
-ROPE_PROVIDER_ABI_MINOR = 0
-ROPE_PROVIDER_VERSION = "aginfer-aot-cuda=1"
-ROPE_RECEIPT_SCHEMA = "aginfer.rope-validation.v1"
 ROPE_PARTIAL_LOWERING_SCHEMA = "aginfer.rope-partial-lowering.v1"
 ROPE_HEAD_DIM = 256
 ROPE_HALF_DIM = 128
@@ -128,25 +123,6 @@ class RopeProblem:
         pairs = self.sequence * self.heads * ROPE_HALF_DIM
         return (pairs + 255) // 256
 
-    @property
-    def implementation_id(self) -> str:
-        return f"aginfer.rope.bf16.s{self.sequence}.h{self.heads}.d256.split_half.v1"
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "target_arch": self.target_arch.name_string,
-            "variant": self.variant.name.lower(),
-            "input_bshd": list(self.source_shape),
-            "positions": [1, self.sequence],
-            "output_bhsd": list(self.output_shape),
-            "dtype": "bf16",
-            "position_dtype": "i32",
-            "head_dim": ROPE_HEAD_DIM,
-            "frequency_dtype": "bf16",
-            "pairing": "split_half",
-            "theta": 10000.0,
-        }
-
 
 @dataclass(frozen=True, slots=True)
 class RopePayload:
@@ -220,112 +196,6 @@ class RopePayload:
 
 
 @dataclass(frozen=True, slots=True)
-class RopeValidationReceipt:
-    problem: RopeProblem
-    implementation_sha256: str
-    implementation_bytes: int
-    cuda_compiler_version: int
-    cuda_runtime_version: int
-    cuda_driver_version: int
-    normal_launches: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    capture_matches_normal: bool
-    full_output_compared: bool
-    split_half_negative_verified: bool
-    racecheck_hazards: int
-    cosine: float
-    max_abs: float
-    p99_abs: float
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.problem, RopeProblem):
-            raise ValidationError("AOT RoPE receipt problem is invalid")
-        _digest(self.implementation_sha256, "implementation SHA-256")
-        for value, label in (
-            (self.implementation_bytes, "implementation bytes"),
-            (self.cuda_compiler_version, "CUDA compiler version"),
-            (self.cuda_runtime_version, "CUDA runtime version"),
-            (self.cuda_driver_version, "CUDA driver version"),
-        ):
-            _positive(value, label)
-        if self.normal_launches < 2:
-            raise ValidationError("AOT RoPE receipt requires two normal launches")
-        for value, label in (
-            (self.normal_repeat_bit_exact, "normal repeat"),
-            (self.capture_replay_bit_exact, "capture replay"),
-            (self.capture_matches_normal, "capture/normal equality"),
-            (self.full_output_compared, "full-output comparison"),
-            (self.split_half_negative_verified, "split-half negative control"),
-        ):
-            if value is not True:
-                raise ValidationError(f"AOT RoPE receipt requires {label}")
-        if self.racecheck_hazards != 0:
-            raise ValidationError("AOT RoPE receipt requires zero racecheck hazards")
-        if (
-            not math.isfinite(self.cosine)
-            or self.cosine < 0.99999
-            or not math.isfinite(self.max_abs)
-            or self.max_abs > 0.03125
-            or not math.isfinite(self.p99_abs)
-            or self.p99_abs > 0.015625
-        ):
-            raise ValidationError("AOT RoPE correctness gate failed")
-        if self.contains_ptx is not False:
-            raise ValidationError("AOT RoPE implementation must not contain PTX")
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical_json(self.to_dict()).encode()).hexdigest()
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        problem = RopeProblem.from_inventory(item, target_arch=self.problem.target_arch)
-        if problem != self.problem:
-            raise ValidationError("AOT RoPE receipt does not cover this problem")
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=ROPE_PROVIDER_ID,
-            abi_major=ROPE_PROVIDER_ABI_MAJOR,
-            abi_minor=ROPE_PROVIDER_ABI_MINOR,
-            provider_version=(
-                f"{ROPE_PROVIDER_VERSION};"
-                f"cuda-runtime={self.cuda_runtime_version};driver={self.cuda_driver_version}"
-            ),
-            implementation_id=self.problem.implementation_id,
-            implementation_digest=self.implementation_sha256,
-            target_arch=self.problem.target_arch,
-            supports_capture=True,
-            workspace_bytes=0,
-        )
-
-    def payload(self) -> RopePayload:
-        return RopePayload(self.problem, self.implementation_bytes, self.implementation_sha256)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": ROPE_RECEIPT_SCHEMA,
-            "problem": self.problem.to_dict(),
-            "implementation_sha256": self.implementation_sha256,
-            "implementation_bytes": self.implementation_bytes,
-            "cuda_compiler_version": self.cuda_compiler_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "cuda_driver_version": self.cuda_driver_version,
-            "normal_launches": self.normal_launches,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "capture_matches_normal": self.capture_matches_normal,
-            "full_output_compared": self.full_output_compared,
-            "split_half_negative_verified": self.split_half_negative_verified,
-            "racecheck_hazards": self.racecheck_hazards,
-            "cosine": self.cosine,
-            "max_abs": self.max_abs,
-            "p99_abs": self.p99_abs,
-            "contains_ptx": self.contains_ptx,
-        }
-
-
-@dataclass(frozen=True, slots=True)
 class RopeLoweredCommand:
     execution_index: int
     site: str
@@ -387,30 +257,30 @@ class RopePartialLowering:
         }
 
 
-def _receipt_map(
-    receipts: tuple[RopeValidationReceipt | BuildBinding, ...], *, target_arch: CudaArch
-) -> dict[RopeProblem, RopeValidationReceipt]:
-    if not isinstance(receipts, tuple) or not receipts:
-        raise ValidationError("AOT RoPE receipts must be a non-empty tuple")
-    result: dict[RopeProblem, RopeValidationReceipt] = {}
-    for receipt in receipts:
-        if not (isinstance(receipt, RopeValidationReceipt) or is_build_binding(receipt, RopeProblem)):
-            raise ValidationError("AOT RoPE receipt is invalid")
-        if receipt.problem.target_arch != target_arch:
-            raise ValidationError("AOT RoPE receipt target differs from capability target")
-        if receipt.problem in result:
-            raise ValidationError("AOT RoPE receipts contain a duplicate problem")
-        result[receipt.problem] = receipt
+def _binding_map(
+    bindings: tuple[BuildBinding, ...], *, target_arch: CudaArch
+) -> dict[RopeProblem, BuildBinding]:
+    if not isinstance(bindings, tuple) or not bindings:
+        raise ValidationError("AOT RoPE bindings must be a non-empty tuple")
+    result: dict[RopeProblem, BuildBinding] = {}
+    for binding in bindings:
+        if not is_build_binding(binding, RopeProblem):
+            raise ValidationError("AOT RoPE binding is invalid")
+        if binding.problem.target_arch != target_arch:
+            raise ValidationError("AOT RoPE binding target differs from capability target")
+        if binding.problem in result:
+            raise ValidationError("AOT RoPE bindings contain a duplicate problem")
+        result[binding.problem] = binding
     return result
 
 
 def make_rope_capabilities(
     inventory: LoweringInventory,
-    receipts: tuple[RopeValidationReceipt | BuildBinding, ...],
+    bindings: tuple[BuildBinding, ...],
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
-    by_problem = _receipt_map(receipts, target_arch=target_arch)
+    by_problem = _binding_map(bindings, target_arch=target_arch)
     capabilities: dict[str, ProviderCapability] = {}
     matched: set[RopeProblem] = set()
     for item in inventory.ops:
@@ -420,14 +290,14 @@ def make_rope_capabilities(
             problem = RopeProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        receipt = by_problem.get(problem)
-        if receipt is None:
+        binding = by_problem.get(problem)
+        if binding is None:
             continue
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         capabilities.setdefault(capability.digest, capability)
         matched.add(problem)
     if set(by_problem) - matched:
-        raise ValidationError("AOT RoPE receipt matched no inventory site for one problem")
+        raise ValidationError("AOT RoPE binding matched no inventory site for one problem")
     return tuple(sorted(capabilities.values(), key=lambda item: item.digest))
 
 
@@ -435,7 +305,7 @@ def lower_rope_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipts: tuple[RopeValidationReceipt | BuildBinding, ...],
+    bindings: tuple[BuildBinding, ...],
     *,
     target_arch: CudaArch,
 ) -> RopePartialLowering:
@@ -448,8 +318,8 @@ def lower_rope_commands(
     if {item.value_id for item in memory_plan.allocations} != set(range(len(schedule.values))):
         raise ValidationError("AOT RoPE memory plan has incomplete value coverage")
 
-    by_problem = _receipt_map(receipts, target_arch=target_arch)
-    capabilities = make_rope_capabilities(inventory, receipts, target_arch=target_arch)
+    by_problem = _binding_map(bindings, target_arch=target_arch)
+    capabilities = make_rope_capabilities(inventory, bindings, target_arch=target_arch)
     inventory_by_site = {item.site_id: item for item in inventory.ops}
     ops_by_index = {item.execution_index: item for item in schedule.ops}
     consumers: dict[int, list[ScheduledOp]] = {}
@@ -469,8 +339,8 @@ def lower_rope_commands(
             problem = RopeProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        receipt = by_problem.get(problem)
-        if receipt is None:
+        binding = by_problem.get(problem)
+        if binding is None:
             continue
         if len(op.inputs) != 2 or len(op.outputs) != 1:
             raise ValidationError("AOT RoPE scheduled arity is invalid")
@@ -498,7 +368,7 @@ def lower_rope_commands(
         )
         if fused.intersection(fused_indices):
             raise ValidationError("AOT RoPE fused regions overlap")
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         commands.append(
             RopeLoweredCommand(
                 op.execution_index,
@@ -515,7 +385,7 @@ def lower_rope_commands(
                         CommandOperand(op.inputs[1], OperandAccess.READ),
                         CommandOperand(op.outputs[0], OperandAccess.WRITE),
                     ),
-                    payload=receipt.payload().to_bytes(),
+                    payload=binding.payload().to_bytes(),
                     capture_safe=capability.supports_capture,
                 ),
             )

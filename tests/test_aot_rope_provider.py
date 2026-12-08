@@ -15,12 +15,12 @@ from aginfer.providers import (
     ROPE_PAYLOAD,
     RopePayload,
     RopeProblem,
-    RopeValidationReceipt,
     RopeVariant,
     dump_rope_partial_lowering,
     lower_rope_commands,
     make_rope_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -70,30 +70,13 @@ def _program(*, expose_transpose: bool = False) -> Program:
     )
 
 
-def _receipt(variant: RopeVariant) -> RopeValidationReceipt:
-    return RopeValidationReceipt(
-        RopeProblem(CudaArch.SM120, variant),
-        IMPLEMENTATION_DIGEST,
-        80_000,
-        12_080,
-        12_080,
-        13_000,
-        2,
-        True,
-        True,
-        True,
-        True,
-        True,
-        0,
-        0.999999,
-        0.0078125,
-        0.0,
-        False,
-    )
+def _binding(variant: RopeVariant) -> BuildBinding:
+    problem = RopeProblem(CudaArch.SM120, variant)
+    return BuildBinding((problem,), (RopePayload(problem, 80_000, IMPLEMENTATION_DIGEST),))
 
 
-def _receipts() -> tuple[RopeValidationReceipt, ...]:
-    return tuple(_receipt(variant) for variant in RopeVariant)
+def _bindings() -> tuple[BuildBinding, ...]:
+    return tuple(_binding(variant) for variant in RopeVariant)
 
 
 class AotRopeProviderTests(unittest.TestCase):
@@ -137,34 +120,18 @@ class AotRopeProviderTests(unittest.TestCase):
                 with self.assertRaisesRegex(FormatError, "fixed size"):
                     RopePayload.from_bytes(encoded[:-1])
 
-    def test_receipt_requires_split_control_capture_racecheck_and_no_ptx(self) -> None:
-        receipt = _receipt(RopeVariant.BF16_SEQUENCE968_HEADS8)
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("split_half_negative_verified", False, "negative control"),
-            ("racecheck_hazards", 1, "zero racecheck"),
-            ("cosine", 0.9, "correctness gate"),
-            ("max_abs", 1.0, "correctness gate"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(
-                ValidationError, message
-            ):
-                dataclasses.replace(receipt, **{field: value})
-
     def test_exact_region_lowering_fuses_only_exclusive_transpose(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory = build_memory_plan(schedule)
-        receipts = _receipts()
+        bindings = _bindings()
         capabilities = make_rope_capabilities(
-            inventory, receipts, target_arch=CudaArch.SM120
+            inventory, bindings, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 4)
         lowering = lower_rope_commands(
-            schedule, inventory, memory, receipts, target_arch=CudaArch.SM120
+            schedule, inventory, memory, bindings, target_arch=CudaArch.SM120
         )
         self.assertTrue(lowering.complete)
         self.assertEqual(len(lowering.commands), 4)
@@ -182,7 +149,7 @@ class AotRopeProviderTests(unittest.TestCase):
                 (OperandAccess.READ, OperandAccess.READ, OperandAccess.WRITE),
             )
         again = lower_rope_commands(
-            schedule, inventory, memory, receipts, target_arch=CudaArch.SM120
+            schedule, inventory, memory, bindings, target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_rope_partial_lowering(lowering), dump_rope_partial_lowering(again)
@@ -198,7 +165,7 @@ class AotRopeProviderTests(unittest.TestCase):
                 schedule,
                 inventory,
                 memory,
-                _receipts(),
+                _bindings(),
                 target_arch=CudaArch.SM120,
             )
 

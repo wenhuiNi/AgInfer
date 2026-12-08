@@ -29,11 +29,6 @@ RMS_NORM_PAYLOAD_MAGIC = b"AIRMS1\0\0"
 RMS_NORM_SCHEMA_MAJOR = 1
 RMS_NORM_SCHEMA_MINOR = 0
 RMS_NORM_PAYLOAD = struct.Struct("<8sHH" + "I" * 20 + "f" + "Q" * 4 + "32s32s")
-RMS_NORM_PROVIDER_ID = 2
-RMS_NORM_PROVIDER_ABI_MAJOR = 1
-RMS_NORM_PROVIDER_ABI_MINOR = 0
-RMS_NORM_PROVIDER_VERSION = "aginfer-aot-cuda=1"
-RMS_NORM_RECEIPT_SCHEMA = "aginfer.rms-norm-validation.v1"
 RMS_NORM_PARTIAL_LOWERING_SCHEMA = "aginfer.rms-norm-partial-lowering.v1"
 
 assert RMS_NORM_PAYLOAD.size == 192
@@ -116,26 +111,6 @@ class RmsNormProblem:
     def weight_bytes(self) -> int:
         return math.prod(self.weight_shape) * 4
 
-    @property
-    def implementation_id(self) -> str:
-        return (
-            "aginfer.rms_norm.f32.rows50.width1024.v1"
-            if self.variant == RmsNormVariant.F32_ROWS50_WIDTH1024
-            else "aginfer.rms_norm.bf16.rows968.width2048.f32_weight.v1"
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "target_arch": self.target_arch.name_string,
-            "variant": self.variant.name.lower(),
-            "input": list(self.tensor_shape),
-            "weight": list(self.weight_shape),
-            "output": list(self.tensor_shape),
-            "dtype": self.dtype,
-            "weight_dtype": "f32",
-            "epsilon": 1.0e-6,
-        }
-
 
 @dataclass(frozen=True, slots=True)
 class RmsNormPayload:
@@ -206,119 +181,6 @@ class RmsNormPayload:
 
 
 @dataclass(frozen=True, slots=True)
-class RmsNormValidationReceipt:
-    problem: RmsNormProblem
-    implementation_sha256: str
-    implementation_bytes: int
-    cuda_compiler_version: int
-    cuda_runtime_version: int
-    cuda_driver_version: int
-    normal_launches: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    capture_matches_normal: bool
-    full_output_compared: bool
-    racecheck_hazards: int
-    cosine: float
-    max_abs: float
-    p99_abs: float
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.problem, RmsNormProblem):
-            raise ValidationError("AOT RMSNorm receipt problem is invalid")
-        _digest(self.implementation_sha256, "implementation SHA-256")
-        for value, label in (
-            (self.implementation_bytes, "implementation bytes"),
-            (self.cuda_compiler_version, "CUDA compiler version"),
-            (self.cuda_runtime_version, "CUDA runtime version"),
-            (self.cuda_driver_version, "CUDA driver version"),
-        ):
-            _positive(value, label)
-        if self.normal_launches < 2:
-            raise ValidationError("AOT RMSNorm receipt requires two normal launches")
-        for value, label in (
-            (self.normal_repeat_bit_exact, "normal repeat"),
-            (self.capture_replay_bit_exact, "capture replay"),
-            (self.capture_matches_normal, "capture/normal equality"),
-            (self.full_output_compared, "full-output comparison"),
-        ):
-            if value is not True:
-                raise ValidationError(f"AOT RMSNorm receipt requires {label}")
-        if self.racecheck_hazards != 0:
-            raise ValidationError("AOT RMSNorm receipt requires zero racecheck hazards")
-        max_abs_gate = (
-            0.00025
-            if self.problem.variant == RmsNormVariant.F32_ROWS50_WIDTH1024
-            else 0.03125
-        )
-        p99_gate = (
-            0.000125
-            if self.problem.variant == RmsNormVariant.F32_ROWS50_WIDTH1024
-            else 0.015625
-        )
-        if (
-            not math.isfinite(self.cosine)
-            or self.cosine < 0.99999
-            or not math.isfinite(self.max_abs)
-            or self.max_abs > max_abs_gate
-            or not math.isfinite(self.p99_abs)
-            or self.p99_abs > p99_gate
-        ):
-            raise ValidationError("AOT RMSNorm correctness gate failed")
-        if self.contains_ptx is not False:
-            raise ValidationError("AOT RMSNorm implementation must not contain PTX")
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical_json(self.to_dict()).encode()).hexdigest()
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        problem = RmsNormProblem.from_inventory(item, target_arch=self.problem.target_arch)
-        if problem != self.problem:
-            raise ValidationError("AOT RMSNorm receipt does not cover this problem")
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=RMS_NORM_PROVIDER_ID,
-            abi_major=RMS_NORM_PROVIDER_ABI_MAJOR,
-            abi_minor=RMS_NORM_PROVIDER_ABI_MINOR,
-            provider_version=(
-                f"{RMS_NORM_PROVIDER_VERSION};"
-                f"cuda-runtime={self.cuda_runtime_version};driver={self.cuda_driver_version}"
-            ),
-            implementation_id=self.problem.implementation_id,
-            implementation_digest=self.implementation_sha256,
-            target_arch=self.problem.target_arch,
-            supports_capture=True,
-            workspace_bytes=0,
-        )
-
-    def payload(self) -> RmsNormPayload:
-        return RmsNormPayload(self.problem, self.implementation_bytes, self.implementation_sha256)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": RMS_NORM_RECEIPT_SCHEMA,
-            "problem": self.problem.to_dict(),
-            "implementation_sha256": self.implementation_sha256,
-            "implementation_bytes": self.implementation_bytes,
-            "cuda_compiler_version": self.cuda_compiler_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "cuda_driver_version": self.cuda_driver_version,
-            "normal_launches": self.normal_launches,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "capture_matches_normal": self.capture_matches_normal,
-            "full_output_compared": self.full_output_compared,
-            "racecheck_hazards": self.racecheck_hazards,
-            "cosine": self.cosine,
-            "max_abs": self.max_abs,
-            "p99_abs": self.p99_abs,
-            "contains_ptx": self.contains_ptx,
-        }
-
-
-@dataclass(frozen=True, slots=True)
 class RmsNormLoweredCommand:
     execution_index: int
     site: str
@@ -375,30 +237,30 @@ class RmsNormPartialLowering:
         }
 
 
-def _receipt_map(
-    receipts: tuple[RmsNormValidationReceipt | BuildBinding, ...], *, target_arch: CudaArch
-) -> dict[RmsNormProblem, RmsNormValidationReceipt]:
-    if not isinstance(receipts, tuple) or not receipts:
-        raise ValidationError("AOT RMSNorm receipts must be a non-empty tuple")
-    result: dict[RmsNormProblem, RmsNormValidationReceipt] = {}
-    for receipt in receipts:
-        if not (isinstance(receipt, RmsNormValidationReceipt) or is_build_binding(receipt, RmsNormProblem)):
-            raise ValidationError("AOT RMSNorm receipt is invalid")
-        if receipt.problem.target_arch != target_arch:
-            raise ValidationError("AOT RMSNorm receipt target differs from capability target")
-        if receipt.problem in result:
-            raise ValidationError("AOT RMSNorm receipts contain a duplicate problem")
-        result[receipt.problem] = receipt
+def _binding_map(
+    bindings: tuple[BuildBinding, ...], *, target_arch: CudaArch
+) -> dict[RmsNormProblem, BuildBinding]:
+    if not isinstance(bindings, tuple) or not bindings:
+        raise ValidationError("AOT RMSNorm bindings must be a non-empty tuple")
+    result: dict[RmsNormProblem, BuildBinding] = {}
+    for binding in bindings:
+        if not is_build_binding(binding, RmsNormProblem):
+            raise ValidationError("AOT RMSNorm binding is invalid")
+        if binding.problem.target_arch != target_arch:
+            raise ValidationError("AOT RMSNorm binding target differs from capability target")
+        if binding.problem in result:
+            raise ValidationError("AOT RMSNorm bindings contain a duplicate problem")
+        result[binding.problem] = binding
     return result
 
 
 def make_rms_norm_capabilities(
     inventory: LoweringInventory,
-    receipts: tuple[RmsNormValidationReceipt | BuildBinding, ...],
+    bindings: tuple[BuildBinding, ...],
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
-    by_problem = _receipt_map(receipts, target_arch=target_arch)
+    by_problem = _binding_map(bindings, target_arch=target_arch)
     capabilities: dict[str, ProviderCapability] = {}
     matched: set[RmsNormProblem] = set()
     for item in inventory.ops:
@@ -408,15 +270,15 @@ def make_rms_norm_capabilities(
             problem = RmsNormProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        receipt = by_problem.get(problem)
-        if receipt is None:
+        binding = by_problem.get(problem)
+        if binding is None:
             continue
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         capabilities.setdefault(capability.digest, capability)
         matched.add(problem)
     missing = set(by_problem) - matched
     if missing:
-        raise ValidationError("AOT RMSNorm receipt matched no inventory site for one problem")
+        raise ValidationError("AOT RMSNorm binding matched no inventory site for one problem")
     return tuple(sorted(capabilities.values(), key=lambda item: item.digest))
 
 
@@ -424,7 +286,7 @@ def lower_rms_norm_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipts: tuple[RmsNormValidationReceipt | BuildBinding, ...],
+    bindings: tuple[BuildBinding, ...],
     *,
     target_arch: CudaArch,
 ) -> RmsNormPartialLowering:
@@ -437,9 +299,9 @@ def lower_rms_norm_commands(
     if {item.value_id for item in memory_plan.allocations} != set(range(len(schedule.values))):
         raise ValidationError("AOT RMSNorm memory plan has incomplete value coverage")
 
-    by_problem = _receipt_map(receipts, target_arch=target_arch)
+    by_problem = _binding_map(bindings, target_arch=target_arch)
     capabilities = make_rms_norm_capabilities(
-        inventory, receipts, target_arch=target_arch
+        inventory, bindings, target_arch=target_arch
     )
     inventory_by_site = {item.site_id: item for item in inventory.ops}
     commands: list[RmsNormLoweredCommand] = []
@@ -452,12 +314,12 @@ def lower_rms_norm_commands(
             problem = RmsNormProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        receipt = by_problem.get(problem)
-        if receipt is None:
+        binding = by_problem.get(problem)
+        if binding is None:
             continue
         if len(op.inputs) != 2 or len(op.outputs) != 1:
             raise ValidationError("AOT RMSNorm scheduled arity is invalid")
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         commands.append(
             RmsNormLoweredCommand(
                 op.execution_index,
@@ -473,7 +335,7 @@ def lower_rms_norm_commands(
                         CommandOperand(op.inputs[1], OperandAccess.READ),
                         CommandOperand(op.outputs[0], OperandAccess.WRITE),
                     ),
-                    payload=receipt.payload().to_bytes(),
+                    payload=binding.payload().to_bytes(),
                     capture_safe=capability.supports_capture,
                 ),
             )

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import dataclasses
 import unittest
 
 from aginfer.errors import FormatError, ValidationError
@@ -14,11 +13,11 @@ from aginfer.providers import (
     CublasLtLinearProblem,
     PatchProjectionPayload,
     PatchProjectionProblem,
-    PatchProjectionValidationReceipt,
     dump_patch_projection_partial_lowering,
     lower_patch_projection_commands,
     make_patch_projection_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -39,28 +38,10 @@ def _linear_payload() -> CublasLtLinearPayload:
     )
 
 
-def _receipt() -> PatchProjectionValidationReceipt:
-    return PatchProjectionValidationReceipt(
-        PatchProjectionProblem(CudaArch.SM120),
-        IMPLEMENTATION_DIGEST,
-        160_000,
-        12_080,
-        12_080,
-        13_000,
-        _linear_payload(),
-        2,
-        True,
-        True,
-        True,
-        1.0,
-        1e-5,
-        1e-6,
-        True,
-        0,
-        0.1,
-        0.2,
-        False,
-    )
+def _binding() -> BuildBinding:
+    problem = PatchProjectionProblem(CudaArch.SM120)
+    payload = PatchProjectionPayload(problem, 160_000, IMPLEMENTATION_DIGEST, _linear_payload())
+    return BuildBinding((problem,), (payload,), 4)
 
 
 def _program(
@@ -109,39 +90,24 @@ class PatchProjectionProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(FormatError, "fixed size"):
             PatchProjectionPayload.from_bytes(encoded[:-1])
 
-    def test_receipt_requires_numeric_capture_negative_speedup_and_no_ptx(self) -> None:
-        receipt = _receipt()
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("full_output_cosine", 0.9, "full-output"),
-            ("full_output_max_abs", 0.1, "full-output"),
-            ("patch_order_negative_detected", False, "patch-order"),
-            ("racecheck_hazards", 1, "zero racecheck"),
-            ("original_chain_latency_ms", 0.01, "latency evidence"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(ValidationError, message):
-                dataclasses.replace(receipt, **{field: value})
-
     def test_exact_conv_transpose_region_lowers_deterministically(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory = build_memory_plan(schedule)
         capabilities = make_patch_projection_capabilities(
-            inventory, _receipt(), target_arch=CudaArch.SM120
+            inventory, _binding(), target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 1)
         lowering = lower_patch_projection_commands(
-            schedule, inventory, memory, _receipt(), target_arch=CudaArch.SM120
+            schedule, inventory, memory, _binding(), target_arch=CudaArch.SM120
         )
         self.assertEqual(len(lowering.commands), 1)
         self.assertEqual(len(lowering.fused_execution_indices), 2)
         self.assertEqual(lowering.commands[0].command.workspace_bytes, 604416)
         self.assertEqual(len(lowering.commands[0].command.operands), 4)
         again = lower_patch_projection_commands(
-            schedule, inventory, memory, _receipt(), target_arch=CudaArch.SM120
+            schedule, inventory, memory, _binding(), target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_patch_projection_partial_lowering(lowering),
@@ -157,13 +123,13 @@ class PatchProjectionProviderTests(unittest.TestCase):
                 schedule,
                 inventory,
                 build_memory_plan(schedule),
-                _receipt(),
+                _binding(),
                 target_arch=CudaArch.SM120,
             )
         with self.assertRaisesRegex(ValidationError, "target differs"):
             make_patch_projection_capabilities(
                 build_lowering_inventory(_program()),
-                _receipt(),
+                _binding(),
                 target_arch=CudaArch.SM110,
             )
 

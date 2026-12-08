@@ -32,7 +32,7 @@ does not allocate, load a module, synchronize, select a tactic, or invoke a
 fallback.
 
 The public tests cover region recognition, deterministic lowering, visible
-intermediate refusal, receipt gates, and Python/C++ payload agreement. The
+intermediate refusal, and Python/C++ payload agreement. The
 target-device gate additionally requires full comparison of both outputs,
 bit-exact gate output, repeat and CUDA Graph equality, zero racecheck hazards,
 negative architecture/bounds/alias/module-identity checks, a PTX-free CUBIN,

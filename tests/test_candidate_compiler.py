@@ -16,12 +16,19 @@ from aginfer.compiler.verify import decode_command_payload
 from aginfer.errors import ValidationError
 from aginfer.lowering import build_execution_schedule, build_lowering_inventory, build_memory_plan
 from aginfer.lowering.command import CommandTag
-from aginfer.providers import LayerNormPayload, LayerNormProblem, lower_layer_norm_commands
+from aginfer.providers import (
+    LayerNormPayload,
+    LayerNormProblem,
+    lower_layer_norm_commands,
+    make_layer_norm_capabilities,
+    make_prefix_kv_store_capabilities,
+    make_vision_attention_capabilities,
+)
 from aginfer.providers.build_binding import BuildBinding
 from aginfer.providers.attention_region import DenoiseAttentionProblem, PrefixAttentionProblem
 from aginfer.providers.rounded_attention import RoundedAttentionPayload
 from aginfer.schema import CudaArch
-from tests.test_aot_layer_norm_provider import _program, _receipt
+from tests.test_aot_layer_norm_provider import _program
 
 
 class CandidateCompilerTests(unittest.TestCase):
@@ -68,7 +75,6 @@ class CandidateCompilerTests(unittest.TestCase):
         capability = self.binding().capability_for(item)
         self.assertEqual(capability.implementation_digest, hashlib.sha256(command.payload).hexdigest())
         self.assertFalse(capability.supports_capture)
-        self.assertNotEqual(capability.digest, _receipt().capability_for(item).digest)
         self.assertEqual(decode_command_payload(command), self.binding().payload())
 
     def test_binding_rejects_mixed_modules_empty_and_provider_mismatch(self):
@@ -81,6 +87,14 @@ class CandidateCompilerTests(unittest.TestCase):
         ):
             with self.subTest(bad=bad), self.assertRaises(ValidationError):
                 bad()
+
+    def test_lowering_rejects_a_binding_for_another_problem_family(self):
+        inventory = build_lowering_inventory(_program())
+        for make in (make_vision_attention_capabilities, make_prefix_kv_store_capabilities):
+            with self.subTest(make=make), self.assertRaisesRegex(ValidationError, "binding is invalid"):
+                make(inventory, self.binding(), target_arch=CudaArch.SM120)
+        with self.assertRaisesRegex(ValidationError, "binding is invalid"):
+            make_layer_norm_capabilities(inventory, None, target_arch=CudaArch.SM120)
 
     def test_attention_variant_cannot_claim_another_boundary(self):
         payload = RoundedAttentionPayload(CudaArch.SM120, 1, 64000, "6" * 64)

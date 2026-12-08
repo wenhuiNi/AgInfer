@@ -45,17 +45,12 @@ addresses and launch arguments. `Execute` performs exactly one driver launch
 on the caller stream; it does not allocate, load modules, synchronize, search,
 or fall back.
 
-## Validation receipt
+## Build binding
 
-Capabilities and lowering commands can only be created from an
-`AotPointwiseValidationReceipt`. A receipt identifies the complete exact
-problem set and requires, for every problem:
-
-- a full-output reference comparison;
-- two normal launches with bit-exact repeat output;
-- bit-exact CUDA Graph capture/replay;
-- an exact five-symbol pointwise inventory;
-- a target-specific CUBIN with no embedded PTX.
+Capabilities and lowering commands are created from a `BuildBinding` that lists
+every exact pointwise problem in the program with its payload. Missing or extra
+problems are refused. The binding describes the build only; see
+[candidate compilation](candidate-compilation.md#bindings-are-not-validation).
 
 Capabilities use provider ID 2 and ABI 1.0. Exact tensor shape remains part of
 capability matching even when two shapes share the same dtype and element

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import dataclasses
 import unittest
 
 from aginfer.errors import FormatError, ValidationError
@@ -26,11 +25,11 @@ from aginfer.providers import (
     PREFIX_KV_STORE_PAYLOAD,
     PrefixKvStorePayload,
     PrefixKvStoreProblem,
-    PrefixKvStoreValidationReceipt,
     dump_prefix_kv_store_partial_lowering,
     lower_prefix_kv_store_commands,
     make_prefix_kv_store_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -110,23 +109,9 @@ def _program(*, duplicate_target: bool = False, expose_value: bool = False) -> P
     )
 
 
-def _receipt() -> PrefixKvStoreValidationReceipt:
-    return PrefixKvStoreValidationReceipt(
-        PrefixKvStoreProblem(CudaArch.SM120),
-        IMPLEMENTATION_DIGEST,
-        128_000,
-        12_080,
-        12_080,
-        13_000,
-        2,
-        True,
-        True,
-        True,
-        True,
-        0,
-        0.01,
-        False,
-    )
+def _binding() -> BuildBinding:
+    problem = PrefixKvStoreProblem(CudaArch.SM120)
+    return BuildBinding((problem,), (PrefixKvStorePayload(problem, 128_000, IMPLEMENTATION_DIGEST),))
 
 
 class AotPrefixKvStoreProviderTests(unittest.TestCase):
@@ -144,33 +129,18 @@ class AotPrefixKvStoreProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(FormatError, "fixed size"):
             PrefixKvStorePayload.from_bytes(encoded[:-1])
 
-    def test_receipt_requires_bit_exact_capture_racecheck_and_no_ptx(self) -> None:
-        receipt = _receipt()
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("full_states_bit_exact", False, "full states"),
-            ("racecheck_hazards", 1, "zero racecheck"),
-            ("latency_ms", 0.0, "finite and positive"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(
-                ValidationError, message
-            ):
-                dataclasses.replace(receipt, **{field: value})
-
     def test_region_pairs_state_writes_and_uses_singleton_view_input(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory = build_memory_plan(schedule)
-        receipt = _receipt()
+        binding = _binding()
         capabilities = make_prefix_kv_store_capabilities(
-            inventory, receipt, target_arch=CudaArch.SM120
+            inventory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 1)
         lowering = lower_prefix_kv_store_commands(
-            schedule, inventory, memory, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(lowering.commands), 1)
         self.assertEqual(lowering.fused_execution_indices, (2, 3))
@@ -195,7 +165,7 @@ class AotPrefixKvStoreProviderTests(unittest.TestCase):
             {value_id for _, value_id in schedule.states},
         )
         again = lower_prefix_kv_store_commands(
-            schedule, inventory, memory, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_prefix_kv_store_partial_lowering(lowering),
@@ -217,13 +187,13 @@ class AotPrefixKvStoreProviderTests(unittest.TestCase):
                     schedule,
                     inventory,
                     memory,
-                    _receipt(),
+                    _binding(),
                     target_arch=CudaArch.SM120,
                 )
         inventory = build_lowering_inventory(_program())
         with self.assertRaisesRegex(ValidationError, "target differs"):
             make_prefix_kv_store_capabilities(
-                inventory, _receipt(), target_arch=CudaArch.SM110
+                inventory, _binding(), target_arch=CudaArch.SM110
             )
 
 

@@ -15,12 +15,12 @@ from aginfer.providers import (
     RMS_NORM_PAYLOAD,
     RmsNormPayload,
     RmsNormProblem,
-    RmsNormValidationReceipt,
     RmsNormVariant,
     dump_rms_norm_partial_lowering,
     lower_rms_norm_commands,
     make_rms_norm_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -65,30 +65,13 @@ def _program() -> Program:
     )
 
 
-def _receipt(variant: RmsNormVariant) -> RmsNormValidationReceipt:
-    bf16 = variant == RmsNormVariant.BF16_ROWS968_WIDTH2048
-    return RmsNormValidationReceipt(
-        RmsNormProblem(CudaArch.SM120, variant),
-        IMPLEMENTATION_DIGEST,
-        64_000,
-        12_080,
-        12_080,
-        13_000,
-        2,
-        True,
-        True,
-        True,
-        True,
-        0,
-        0.999999,
-        0.005 if bf16 else 0.00001,
-        0.002 if bf16 else 0.000005,
-        False,
-    )
+def _binding(variant: RmsNormVariant) -> BuildBinding:
+    problem = RmsNormProblem(CudaArch.SM120, variant)
+    return BuildBinding((problem,), (RmsNormPayload(problem, 64_000, IMPLEMENTATION_DIGEST),))
 
 
-def _receipts() -> tuple[RmsNormValidationReceipt, ...]:
-    return tuple(_receipt(variant) for variant in RmsNormVariant)
+def _bindings() -> tuple[BuildBinding, ...]:
+    return tuple(_binding(variant) for variant in RmsNormVariant)
 
 
 class AotRmsNormProviderTests(unittest.TestCase):
@@ -125,33 +108,18 @@ class AotRmsNormProviderTests(unittest.TestCase):
                 with self.assertRaisesRegex(FormatError, "fixed size"):
                     RmsNormPayload.from_bytes(encoded[:-1])
 
-    def test_receipt_requires_correctness_capture_racecheck_and_no_ptx(self) -> None:
-        receipt = _receipt(RmsNormVariant.BF16_ROWS968_WIDTH2048)
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("racecheck_hazards", 1, "zero racecheck"),
-            ("cosine", 0.9, "correctness gate"),
-            ("max_abs", 1.0, "correctness gate"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(
-                ValidationError, message
-            ):
-                dataclasses.replace(receipt, **{field: value})
-
     def test_exact_lowering_is_deterministic(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory_plan = build_memory_plan(schedule)
-        receipts = _receipts()
+        bindings = _bindings()
         capabilities = make_rms_norm_capabilities(
-            inventory, receipts, target_arch=CudaArch.SM120
+            inventory, bindings, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 2)
         lowering = lower_rms_norm_commands(
-            schedule, inventory, memory_plan, receipts, target_arch=CudaArch.SM120
+            schedule, inventory, memory_plan, bindings, target_arch=CudaArch.SM120
         )
         self.assertTrue(lowering.complete)
         self.assertEqual(len(lowering.commands), 2)
@@ -161,19 +129,19 @@ class AotRmsNormProviderTests(unittest.TestCase):
                 (OperandAccess.READ, OperandAccess.READ, OperandAccess.WRITE),
             )
         again = lower_rms_norm_commands(
-            schedule, inventory, memory_plan, receipts, target_arch=CudaArch.SM120
+            schedule, inventory, memory_plan, bindings, target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_rms_norm_partial_lowering(lowering),
             dump_rms_norm_partial_lowering(again),
         )
 
-    def test_receipt_tuple_must_cover_each_declared_problem_once(self) -> None:
+    def test_binding_tuple_must_cover_each_declared_problem_once(self) -> None:
         inventory = build_lowering_inventory(_program())
-        receipt = _receipt(RmsNormVariant.F32_ROWS50_WIDTH1024)
+        binding = _binding(RmsNormVariant.F32_ROWS50_WIDTH1024)
         with self.assertRaisesRegex(ValidationError, "duplicate problem"):
             make_rms_norm_capabilities(
-                inventory, (receipt, receipt), target_arch=CudaArch.SM120
+                inventory, (binding, binding), target_arch=CudaArch.SM120
             )
 
 

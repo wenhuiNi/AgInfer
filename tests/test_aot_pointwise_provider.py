@@ -16,13 +16,13 @@ from aginfer.lowering import (
 from aginfer.providers import (
     CUDA_KERNEL_PAYLOAD,
     AotPointwiseProblem,
-    AotPointwiseValidationReceipt,
     CudaKernelId,
     CudaKernelPayload,
     dump_aot_pointwise_partial_lowering,
     lower_aot_pointwise_commands,
     make_aot_pointwise_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -65,7 +65,7 @@ def _program() -> Program:
     )
 
 
-def _receipt(inventory=None) -> AotPointwiseValidationReceipt:
+def _binding(inventory=None) -> BuildBinding:
     selected = inventory or build_lowering_inventory(_program())
     problems = tuple(
         sorted(
@@ -76,19 +76,14 @@ def _receipt(inventory=None) -> AotPointwiseValidationReceipt:
             key=lambda item: (int(item.kernel_id), item.numel),
         )
     )
-    return AotPointwiseValidationReceipt(
-        CudaArch.SM120,
-        28_376,
-        MODULE_DIGEST,
-        13_000,
-        12_080,
+    return BuildBinding(
         problems,
-        tuple(item.symbol for item in POINTWISE_IDS),
-        2,
-        True,
-        True,
-        True,
-        False,
+        tuple(
+            CudaKernelPayload.for_problem(
+                problem, module_bytes=28_376, module_sha256=MODULE_DIGEST
+            )
+            for problem in problems
+        ),
     )
 
 
@@ -136,30 +131,14 @@ class AotPointwiseProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(FormatError, "kernel ID"):
             CudaKernelPayload.from_bytes(CUDA_KERNEL_PAYLOAD.pack(*fields))
 
-    def test_receipt_round_trip_and_evidence_are_strict(self) -> None:
-        receipt = _receipt()
-        self.assertEqual(AotPointwiseValidationReceipt.from_dict(receipt.to_dict()), receipt)
-        for key, value, message in (
-            ("extra", True, "unknown or missing"),
-            ("normal_launches_per_problem", 1, "two launches"),
-            ("normal_repeat_bit_exact", False, "normal repeats"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("full_output_compared", False, "full-output"),
-            ("contains_ptx", True, "without embedded PTX"),
-        ):
-            record = receipt.to_dict()
-            record[key] = value
-            with self.subTest(key=key), self.assertRaisesRegex(ValidationError, message):
-                AotPointwiseValidationReceipt.from_dict(record)
-
     def test_capabilities_and_partial_lowering_are_exact(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory_plan = build_memory_plan(schedule)
-        receipt = _receipt(inventory)
+        binding = _binding(inventory)
         capabilities = make_aot_pointwise_capabilities(
-            inventory, receipt, target_arch=CudaArch.SM120
+            inventory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 5)
         resolution = resolve_provider_capabilities(
@@ -167,7 +146,7 @@ class AotPointwiseProviderTests(unittest.TestCase):
         )
         self.assertTrue(resolution.complete)
         lowering = lower_aot_pointwise_commands(
-            schedule, inventory, memory_plan, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory_plan, binding, target_arch=CudaArch.SM120
         )
         self.assertTrue(lowering.complete)
         self.assertEqual(len(lowering.commands), 5)
@@ -176,18 +155,18 @@ class AotPointwiseProviderTests(unittest.TestCase):
             (OperandAccess.READ, OperandAccess.READ, OperandAccess.WRITE),
         )
         again = lower_aot_pointwise_commands(
-            schedule, inventory, memory_plan, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory_plan, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_aot_pointwise_partial_lowering(lowering),
             dump_aot_pointwise_partial_lowering(again),
         )
 
-    def test_receipt_coverage_and_stage_identity_fail_closed(self) -> None:
+    def test_binding_coverage_and_stage_identity_fail_closed(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
-        receipt = _receipt(inventory)
-        missing = dataclasses.replace(receipt, problems=receipt.problems[:-1])
+        binding = _binding(inventory)
+        missing = BuildBinding(binding.problems[:-1], binding.payloads[:-1])
         with self.assertRaisesRegex(ValidationError, "missing=1"):
             make_aot_pointwise_capabilities(
                 inventory, missing, target_arch=CudaArch.SM120
@@ -199,7 +178,7 @@ class AotPointwiseProviderTests(unittest.TestCase):
                 schedule,
                 inventory,
                 dataclasses.replace(memory_plan, schedule_sha256="1" * 64),
-                receipt,
+                binding,
                 target_arch=CudaArch.SM120,
             )
 

@@ -31,8 +31,8 @@ and all bindings, and rejects null, misaligned, short, or partially overlapping
 ranges. `Execute` performs one launch and does not allocate, load a module,
 synchronize, select a tactic, or invoke a fallback.
 
-The public tests cover singleton-view planning, exact payload parsing, strict
-receipt gates, structural pairing, deterministic lowering, visible-value and
+The public tests cover singleton-view planning, exact payload parsing,
+structural pairing, deterministic lowering, visible-value and
 duplicate-state refusal, and Python/C++ payload agreement. The target-device
 gate additionally requires complete bit-exact state comparison, bit-exact
 repeat and CUDA Graph replay, zero racecheck hazards,

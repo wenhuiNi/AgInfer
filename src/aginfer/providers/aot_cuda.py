@@ -8,7 +8,6 @@ import math
 import struct
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Iterable
 
 from ..errors import FormatError, ValidationError
 from ..lowering.capability import ProviderCapability, dump_provider_capabilities
@@ -35,17 +34,11 @@ CUDA_KERNEL_FLAG_CONTIGUOUS = 1
 CUDA_KERNEL_MODULE_CUBIN = 1
 CUDA_KERNEL_LAUNCH_UNARY_POINTERS_NUMEL = 1
 CUDA_KERNEL_LAUNCH_BINARY_POINTERS_NUMEL = 2
-CUDA_KERNEL_PROVIDER_ID = 2
-CUDA_KERNEL_PROVIDER_ABI_MAJOR = 1
-CUDA_KERNEL_PROVIDER_ABI_MINOR = 0
-CUDA_KERNEL_PROVIDER_VERSION = "aginfer-aot-cuda=1"
 CUDA_KERNEL_MAX_GRID_X = 65_535
 CUDA_KERNEL_BLOCK_X = 256
 CUDA_KERNEL_MAX_SHARED_BYTES = 96 * 1024
 CUDA_KERNEL_MAX_ALIGNMENT = 1 << 20
-AOT_CAST_RECEIPT_SCHEMA = "aginfer.aot-cast-validation.v1"
 AOT_CAST_PARTIAL_LOWERING_SCHEMA = "aginfer.aot-cast-partial-lowering.v1"
-AOT_POINTWISE_RECEIPT_SCHEMA = "aginfer.aot-pointwise-validation.v1"
 AOT_POINTWISE_PARTIAL_LOWERING_SCHEMA = "aginfer.aot-pointwise-partial-lowering.v1"
 
 assert CUDA_KERNEL_PAYLOAD.size == 128
@@ -63,38 +56,6 @@ class CudaKernelId(IntEnum):
     GELU_F32 = 9
     GELU_BF16 = 10
     SILU_F32 = 11
-
-    @property
-    def implementation_id(self) -> str:
-        return {
-            CudaKernelId.CAST_BF16_TO_F32: "aginfer.cast.bf16_to_f32.v1",
-            CudaKernelId.CAST_F32_TO_BF16: "aginfer.cast.f32_to_bf16.v1",
-            CudaKernelId.CAST_BOOL_TO_I32: "aginfer.cast.bool_to_i32.v1",
-            CudaKernelId.ADD_F32: "aginfer.add.f32.v1",
-            CudaKernelId.ADD_BF16: "aginfer.add.bf16.v1",
-            CudaKernelId.ADD_I32: "aginfer.add.i32.v1",
-            CudaKernelId.MUL_F32: "aginfer.mul.f32.v1",
-            CudaKernelId.MUL_BF16: "aginfer.mul.bf16.v1",
-            CudaKernelId.GELU_F32: "aginfer.gelu.tanh.f32.v1",
-            CudaKernelId.GELU_BF16: "aginfer.gelu.tanh.bf16.v1",
-            CudaKernelId.SILU_F32: "aginfer.silu.f32.v1",
-        }[self]
-
-    @property
-    def symbol(self) -> str:
-        return {
-            CudaKernelId.CAST_BF16_TO_F32: "aginfer_cast_bf16_to_f32",
-            CudaKernelId.CAST_F32_TO_BF16: "aginfer_cast_f32_to_bf16",
-            CudaKernelId.CAST_BOOL_TO_I32: "aginfer_cast_bool_to_i32",
-            CudaKernelId.ADD_F32: "aginfer_add_f32",
-            CudaKernelId.ADD_BF16: "aginfer_add_bf16",
-            CudaKernelId.ADD_I32: "aginfer_add_i32",
-            CudaKernelId.MUL_F32: "aginfer_mul_f32",
-            CudaKernelId.MUL_BF16: "aginfer_mul_bf16",
-            CudaKernelId.GELU_F32: "aginfer_gelu_tanh_f32",
-            CudaKernelId.GELU_BF16: "aginfer_gelu_tanh_bf16",
-            CudaKernelId.SILU_F32: "aginfer_silu_f32",
-        }[self]
 
     @property
     def launch_abi(self) -> int:
@@ -150,7 +111,6 @@ _POINTWISE_KERNEL_BY_OPCODE_DTYPE = {
     ("mul", CudaKernelDType.F32): CudaKernelId.MUL_F32,
     ("mul", CudaKernelDType.BF16): CudaKernelId.MUL_BF16,
 }
-_POINTWISE_KERNEL_IDS = tuple(_POINTWISE_KERNEL_BY_OPCODE_DTYPE.values())
 _ACTIVATION_KERNEL_BY_OPCODE_DTYPE = {
     ("gelu", CudaKernelDType.F32): CudaKernelId.GELU_F32,
     ("gelu", CudaKernelDType.BF16): CudaKernelId.GELU_BF16,
@@ -230,15 +190,6 @@ class AotCastProblem:
             math.prod(source.shape),
         )
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "target_arch": self.target_arch.name_string,
-            "kernel_id": int(self.kernel_id),
-            "input_dtype": self.input_dtype.name.lower(),
-            "output_dtype": self.output_dtype.name.lower(),
-            "numel": self.numel,
-        }
-
 
 @dataclass(frozen=True, slots=True)
 class AotPointwiseProblem:
@@ -300,15 +251,6 @@ class AotPointwiseProblem:
         if kernel_id is None:
             raise ValidationError("AOT pointwise opcode/dtype has no implemented kernel")
         return cls(target_arch, kernel_id, item.opcode, dtype, math.prod(lhs.shape))
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "target_arch": self.target_arch.name_string,
-            "kernel_id": int(self.kernel_id),
-            "opcode": self.opcode,
-            "dtype": self.dtype.name.lower(),
-            "numel": self.numel,
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -384,17 +326,6 @@ class AotActivationProblem:
                 "AOT activation site is outside the delivered exact envelopes"
             )
         return cls(target_arch, kernel_id, dtype, numel, item.opcode)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "target_arch": self.target_arch.name_string,
-            "kernel_id": int(self.kernel_id),
-            "opcode": self.opcode,
-            "dtype": self.dtype.name.lower(),
-            "shape": list(self.shape),
-            "numel": self.numel,
-            "attributes": {"approximation": "tanh"} if self.opcode == "gelu" else {},
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -555,166 +486,6 @@ class CudaKernelPayload:
 
 
 @dataclass(frozen=True, slots=True)
-class AotCastValidationReceipt:
-    target_arch: CudaArch
-    module_bytes: int
-    module_sha256: str
-    cuda_driver_version: int
-    cuda_runtime_version: int
-    problems: tuple[AotCastProblem, ...]
-    symbols: tuple[str, ...]
-    normal_launches_per_problem: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    full_output_compared: bool
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.target_arch, CudaArch):
-            raise ValidationError("AOT cast receipt target_arch must be a CudaArch")
-        _positive_uint(self.module_bytes, 64, "AOT cast receipt module_bytes")
-        _digest(self.module_sha256, "AOT cast receipt module_sha256")
-        _positive_uint(self.cuda_driver_version, 32, "AOT cast receipt CUDA driver version")
-        _positive_uint(self.cuda_runtime_version, 32, "AOT cast receipt CUDA runtime version")
-        if not self.problems or not all(isinstance(item, AotCastProblem) for item in self.problems):
-            raise ValidationError("AOT cast receipt needs validated exact problems")
-        if len(set(self.problems)) != len(self.problems):
-            raise ValidationError("AOT cast receipt contains duplicate exact problems")
-        if any(item.target_arch != self.target_arch for item in self.problems):
-            raise ValidationError("AOT cast receipt problem target differs from module target")
-        expected_symbols = tuple(item.symbol for item in _CAST_KERNEL_IDS)
-        if self.symbols != expected_symbols:
-            raise ValidationError("AOT cast receipt symbol inventory is incomplete or non-canonical")
-        if (
-            not isinstance(self.normal_launches_per_problem, int)
-            or isinstance(self.normal_launches_per_problem, bool)
-            or self.normal_launches_per_problem < 2
-            or self.normal_launches_per_problem > 2**32 - 1
-        ):
-            raise ValidationError("AOT cast receipt requires two launches per exact problem")
-        if self.normal_repeat_bit_exact is not True:
-            raise ValidationError("AOT cast receipt requires bit-exact normal repeats")
-        if self.capture_replay_bit_exact is not True:
-            raise ValidationError("AOT cast receipt requires bit-exact capture replay")
-        if self.full_output_compared is not True:
-            raise ValidationError("AOT cast receipt requires full-output reference comparison")
-        if self.contains_ptx is not False:
-            raise ValidationError("AOT cast receipt requires a CUBIN without embedded PTX")
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical_json(self.to_dict()).encode("utf-8")).hexdigest()
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": AOT_CAST_RECEIPT_SCHEMA,
-            "target_arch": self.target_arch.name_string,
-            "module_bytes": self.module_bytes,
-            "module_sha256": self.module_sha256,
-            "cuda_driver_version": self.cuda_driver_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "problems": [item.to_dict() for item in self.problems],
-            "symbols": list(self.symbols),
-            "normal_launches_per_problem": self.normal_launches_per_problem,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "full_output_compared": self.full_output_compared,
-            "contains_ptx": self.contains_ptx,
-        }
-
-    @classmethod
-    def from_dict(cls, value: object) -> "AotCastValidationReceipt":
-        expected_fields = {
-            "schema",
-            "target_arch",
-            "module_bytes",
-            "module_sha256",
-            "cuda_driver_version",
-            "cuda_runtime_version",
-            "problems",
-            "symbols",
-            "normal_launches_per_problem",
-            "normal_repeat_bit_exact",
-            "capture_replay_bit_exact",
-            "full_output_compared",
-            "contains_ptx",
-        }
-        if not isinstance(value, dict) or set(value) != expected_fields:
-            raise ValidationError("AOT cast receipt has unknown or missing fields")
-        if value["schema"] != AOT_CAST_RECEIPT_SCHEMA:
-            raise ValidationError("AOT cast receipt schema is unknown")
-        try:
-            target_arch = CudaArch.parse(value["target_arch"])  # type: ignore[arg-type]
-        except (TypeError, ValueError) as exc:
-            raise ValidationError("AOT cast receipt target_arch is unknown") from exc
-        raw_problems = value["problems"]
-        if not isinstance(raw_problems, list):
-            raise ValidationError("AOT cast receipt problems must be a list")
-        problems: list[AotCastProblem] = []
-        for raw in raw_problems:
-            if not isinstance(raw, dict) or set(raw) != {
-                "target_arch",
-                "kernel_id",
-                "input_dtype",
-                "output_dtype",
-                "numel",
-            }:
-                raise ValidationError("AOT cast receipt problem has unknown or missing fields")
-            if raw["target_arch"] != target_arch.name_string:
-                raise ValidationError("AOT cast receipt problem target differs from module target")
-            try:
-                problem = AotCastProblem(
-                    target_arch,
-                    CudaKernelId(raw["kernel_id"]),  # type: ignore[arg-type]
-                    CudaKernelDType[str(raw["input_dtype"]).upper()],
-                    CudaKernelDType[str(raw["output_dtype"]).upper()],
-                    raw["numel"],  # type: ignore[arg-type]
-                )
-            except (KeyError, ValueError, ValidationError) as exc:
-                raise ValidationError(f"AOT cast receipt problem is invalid: {exc}") from exc
-            problems.append(problem)
-        raw_symbols = value["symbols"]
-        if not isinstance(raw_symbols, list) or not all(
-            isinstance(item, str) for item in raw_symbols
-        ):
-            raise ValidationError("AOT cast receipt symbols must be a string list")
-        return cls(
-            target_arch=target_arch,
-            module_bytes=value["module_bytes"],  # type: ignore[arg-type]
-            module_sha256=value["module_sha256"],  # type: ignore[arg-type]
-            cuda_driver_version=value["cuda_driver_version"],  # type: ignore[arg-type]
-            cuda_runtime_version=value["cuda_runtime_version"],  # type: ignore[arg-type]
-            problems=tuple(problems),
-            symbols=tuple(raw_symbols),
-            normal_launches_per_problem=value["normal_launches_per_problem"],  # type: ignore[arg-type]
-            normal_repeat_bit_exact=value["normal_repeat_bit_exact"],  # type: ignore[arg-type]
-            capture_replay_bit_exact=value["capture_replay_bit_exact"],  # type: ignore[arg-type]
-            full_output_compared=value["full_output_compared"],  # type: ignore[arg-type]
-            contains_ptx=value["contains_ptx"],  # type: ignore[arg-type]
-        )
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        problem = AotCastProblem.from_inventory(item, target_arch=self.target_arch)
-        if problem not in self.problems:
-            raise ValidationError("AOT cast receipt does not cover the inventory problem")
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=CUDA_KERNEL_PROVIDER_ID,
-            abi_major=CUDA_KERNEL_PROVIDER_ABI_MAJOR,
-            abi_minor=CUDA_KERNEL_PROVIDER_ABI_MINOR,
-            provider_version=(
-                f"{CUDA_KERNEL_PROVIDER_VERSION};cuda-runtime={self.cuda_runtime_version};"
-                f"driver={self.cuda_driver_version}"
-            ),
-            implementation_id=problem.kernel_id.implementation_id,
-            implementation_digest=self.module_sha256,
-            target_arch=self.target_arch,
-            supports_capture=True,
-            workspace_bytes=0,
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class AotCastLoweredCommand:
     execution_index: int
     site: str
@@ -780,31 +551,31 @@ class AotCastPartialLowering:
 
 def make_aot_cast_capabilities(
     inventory: LoweringInventory,
-    receipt: AotCastValidationReceipt | BuildBinding,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
     if not isinstance(inventory, LoweringInventory):
         raise ValidationError("AOT cast capability construction requires a LoweringInventory")
-    if not (isinstance(receipt, AotCastValidationReceipt) or is_build_binding(receipt, AotCastProblem)):
-        raise ValidationError("AOT cast capability construction requires a validation receipt")
-    if receipt.target_arch != target_arch:
-        raise ValidationError("AOT cast receipt target differs from capability target")
+    if not is_build_binding(binding, AotCastProblem):
+        raise ValidationError("AOT cast capability construction requires a build binding")
+    if binding.target_arch != target_arch:
+        raise ValidationError("AOT cast binding target differs from capability target")
     sites_by_problem: dict[AotCastProblem, list[InventoryOp]] = {}
     for item in inventory.ops:
         if item.status == RequirementStatus.REQUIRED and item.opcode == "cast":
             problem = AotCastProblem.from_inventory(item, target_arch=target_arch)
             sites_by_problem.setdefault(problem, []).append(item)
-    if set(sites_by_problem) != set(receipt.problems):
+    if set(sites_by_problem) != set(binding.problems):
         raise ValidationError(
-            "AOT cast receipt coverage mismatch: "
-            f"missing={len(set(sites_by_problem) - set(receipt.problems))} "
-            f"extra={len(set(receipt.problems) - set(sites_by_problem))}"
+            "AOT cast binding coverage mismatch: "
+            f"missing={len(set(sites_by_problem) - set(binding.problems))} "
+            f"extra={len(set(binding.problems) - set(sites_by_problem))}"
         )
     capabilities_by_digest: dict[str, ProviderCapability] = {}
     for sites in sites_by_problem.values():
         for item in sites:
-            capability = receipt.capability_for(item)
+            capability = binding.capability_for(item)
             capabilities_by_digest.setdefault(capability.digest, capability)
     return tuple(sorted(capabilities_by_digest.values(), key=lambda item: item.digest))
 
@@ -813,7 +584,7 @@ def lower_aot_cast_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipt: AotCastValidationReceipt | BuildBinding,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> AotCastPartialLowering:
@@ -832,13 +603,13 @@ def lower_aot_cast_commands(
     if memory_plan.schedule_sha256 != schedule_sha256:
         raise ValidationError("AOT cast lowering memory plan does not match its schedule")
     capabilities = make_aot_cast_capabilities(
-        inventory, receipt, target_arch=target_arch
+        inventory, binding, target_arch=target_arch
     )
     inventory_by_site = {item.site_id: item for item in inventory.ops}
     capability_by_site: dict[str, ProviderCapability] = {}
     for item in inventory.ops:
         if item.status == RequirementStatus.REQUIRED and item.opcode == "cast":
-            capability_by_site[item.site_id] = receipt.capability_for(item)
+            capability_by_site[item.site_id] = binding.capability_for(item)
     if {item.value_id for item in memory_plan.allocations} != set(range(len(schedule.values))):
         raise ValidationError("AOT cast lowering memory plan has incomplete value coverage")
 
@@ -865,8 +636,8 @@ def lower_aot_cast_commands(
             raise ValidationError("AOT cast scheduled operand types differ from inventory")
         payload = CudaKernelPayload.for_problem(
             problem,
-            module_bytes=receipt.module_bytes,
-            module_sha256=receipt.module_sha256,
+            module_bytes=binding.module_bytes,
+            module_sha256=binding.module_sha256,
         ).to_bytes()
         commands.append(
             AotCastLoweredCommand(
@@ -905,164 +676,6 @@ def dump_aot_cast_partial_lowering(lowering: AotCastPartialLowering) -> str:
     if not isinstance(lowering, AotCastPartialLowering):
         raise ValidationError("AOT cast lowering dump requires an AotCastPartialLowering")
     return _canonical_json(lowering.to_dict()) + "\n"
-
-
-@dataclass(frozen=True, slots=True)
-class AotPointwiseValidationReceipt:
-    target_arch: CudaArch
-    module_bytes: int
-    module_sha256: str
-    cuda_driver_version: int
-    cuda_runtime_version: int
-    problems: tuple[AotPointwiseProblem, ...]
-    symbols: tuple[str, ...]
-    normal_launches_per_problem: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    full_output_compared: bool
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.target_arch, CudaArch):
-            raise ValidationError("AOT pointwise receipt target_arch must be a CudaArch")
-        _positive_uint(self.module_bytes, 64, "AOT pointwise receipt module_bytes")
-        _digest(self.module_sha256, "AOT pointwise receipt module_sha256")
-        _positive_uint(
-            self.cuda_driver_version, 32, "AOT pointwise receipt CUDA driver version"
-        )
-        _positive_uint(
-            self.cuda_runtime_version, 32, "AOT pointwise receipt CUDA runtime version"
-        )
-        if not self.problems or not all(
-            isinstance(item, AotPointwiseProblem) for item in self.problems
-        ):
-            raise ValidationError("AOT pointwise receipt needs validated exact problems")
-        if len(set(self.problems)) != len(self.problems):
-            raise ValidationError("AOT pointwise receipt contains duplicate exact problems")
-        if any(item.target_arch != self.target_arch for item in self.problems):
-            raise ValidationError("AOT pointwise receipt problem target differs from module target")
-        if self.symbols != tuple(item.symbol for item in _POINTWISE_KERNEL_IDS):
-            raise ValidationError(
-                "AOT pointwise receipt symbol inventory is incomplete or non-canonical"
-            )
-        if (
-            not isinstance(self.normal_launches_per_problem, int)
-            or isinstance(self.normal_launches_per_problem, bool)
-            or not 2 <= self.normal_launches_per_problem <= 2**32 - 1
-        ):
-            raise ValidationError("AOT pointwise receipt requires two launches per exact problem")
-        if self.normal_repeat_bit_exact is not True:
-            raise ValidationError("AOT pointwise receipt requires bit-exact normal repeats")
-        if self.capture_replay_bit_exact is not True:
-            raise ValidationError("AOT pointwise receipt requires bit-exact capture replay")
-        if self.full_output_compared is not True:
-            raise ValidationError("AOT pointwise receipt requires full-output reference comparison")
-        if self.contains_ptx is not False:
-            raise ValidationError("AOT pointwise receipt requires a CUBIN without embedded PTX")
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical_json(self.to_dict()).encode("utf-8")).hexdigest()
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": AOT_POINTWISE_RECEIPT_SCHEMA,
-            "target_arch": self.target_arch.name_string,
-            "module_bytes": self.module_bytes,
-            "module_sha256": self.module_sha256,
-            "cuda_driver_version": self.cuda_driver_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "problems": [item.to_dict() for item in self.problems],
-            "symbols": list(self.symbols),
-            "normal_launches_per_problem": self.normal_launches_per_problem,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "full_output_compared": self.full_output_compared,
-            "contains_ptx": self.contains_ptx,
-        }
-
-    @classmethod
-    def from_dict(cls, value: object) -> "AotPointwiseValidationReceipt":
-        expected = {
-            "schema", "target_arch", "module_bytes", "module_sha256",
-            "cuda_driver_version", "cuda_runtime_version", "problems", "symbols",
-            "normal_launches_per_problem", "normal_repeat_bit_exact",
-            "capture_replay_bit_exact", "full_output_compared", "contains_ptx",
-        }
-        if not isinstance(value, dict) or set(value) != expected:
-            raise ValidationError("AOT pointwise receipt has unknown or missing fields")
-        if value["schema"] != AOT_POINTWISE_RECEIPT_SCHEMA:
-            raise ValidationError("AOT pointwise receipt schema is unknown")
-        try:
-            target_arch = CudaArch.parse(value["target_arch"])  # type: ignore[arg-type]
-        except (TypeError, ValueError) as exc:
-            raise ValidationError("AOT pointwise receipt target_arch is unknown") from exc
-        raw_problems = value["problems"]
-        if not isinstance(raw_problems, list):
-            raise ValidationError("AOT pointwise receipt problems must be a list")
-        problems: list[AotPointwiseProblem] = []
-        for raw in raw_problems:
-            if not isinstance(raw, dict) or set(raw) != {
-                "target_arch", "kernel_id", "opcode", "dtype", "numel",
-            }:
-                raise ValidationError(
-                    "AOT pointwise receipt problem has unknown or missing fields"
-                )
-            if raw["target_arch"] != target_arch.name_string:
-                raise ValidationError(
-                    "AOT pointwise receipt problem target differs from module target"
-                )
-            try:
-                problems.append(
-                    AotPointwiseProblem(
-                        target_arch,
-                        CudaKernelId(raw["kernel_id"]),  # type: ignore[arg-type]
-                        raw["opcode"],  # type: ignore[arg-type]
-                        CudaKernelDType[str(raw["dtype"]).upper()],
-                        raw["numel"],  # type: ignore[arg-type]
-                    )
-                )
-            except (KeyError, ValueError, ValidationError) as exc:
-                raise ValidationError(
-                    f"AOT pointwise receipt problem is invalid: {exc}"
-                ) from exc
-        symbols = value["symbols"]
-        if not isinstance(symbols, list) or not all(isinstance(item, str) for item in symbols):
-            raise ValidationError("AOT pointwise receipt symbols must be a string list")
-        return cls(
-            target_arch,
-            value["module_bytes"],  # type: ignore[arg-type]
-            value["module_sha256"],  # type: ignore[arg-type]
-            value["cuda_driver_version"],  # type: ignore[arg-type]
-            value["cuda_runtime_version"],  # type: ignore[arg-type]
-            tuple(problems),
-            tuple(symbols),
-            value["normal_launches_per_problem"],  # type: ignore[arg-type]
-            value["normal_repeat_bit_exact"],  # type: ignore[arg-type]
-            value["capture_replay_bit_exact"],  # type: ignore[arg-type]
-            value["full_output_compared"],  # type: ignore[arg-type]
-            value["contains_ptx"],  # type: ignore[arg-type]
-        )
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        problem = AotPointwiseProblem.from_inventory(item, target_arch=self.target_arch)
-        if problem not in self.problems:
-            raise ValidationError("AOT pointwise receipt does not cover the inventory problem")
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=CUDA_KERNEL_PROVIDER_ID,
-            abi_major=CUDA_KERNEL_PROVIDER_ABI_MAJOR,
-            abi_minor=CUDA_KERNEL_PROVIDER_ABI_MINOR,
-            provider_version=(
-                f"{CUDA_KERNEL_PROVIDER_VERSION};cuda-runtime={self.cuda_runtime_version};"
-                f"driver={self.cuda_driver_version}"
-            ),
-            implementation_id=problem.kernel_id.implementation_id,
-            implementation_digest=self.module_sha256,
-            target_arch=self.target_arch,
-            supports_capture=True,
-            workspace_bytes=0,
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1131,7 +744,7 @@ class AotPointwisePartialLowering:
 
 def make_aot_pointwise_capabilities(
     inventory: LoweringInventory,
-    receipt: AotPointwiseValidationReceipt | BuildBinding,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
@@ -1139,27 +752,27 @@ def make_aot_pointwise_capabilities(
         raise ValidationError(
             "AOT pointwise capability construction requires a LoweringInventory"
         )
-    if not (isinstance(receipt, AotPointwiseValidationReceipt) or is_build_binding(receipt, AotPointwiseProblem)):
+    if not is_build_binding(binding, AotPointwiseProblem):
         raise ValidationError(
-            "AOT pointwise capability construction requires a validation receipt"
+            "AOT pointwise capability construction requires a build binding"
         )
-    if receipt.target_arch != target_arch:
-        raise ValidationError("AOT pointwise receipt target differs from capability target")
+    if binding.target_arch != target_arch:
+        raise ValidationError("AOT pointwise binding target differs from capability target")
     sites_by_problem: dict[AotPointwiseProblem, list[InventoryOp]] = {}
     for item in inventory.ops:
         if item.status == RequirementStatus.REQUIRED and item.opcode in {"add", "mul"}:
             problem = AotPointwiseProblem.from_inventory(item, target_arch=target_arch)
             sites_by_problem.setdefault(problem, []).append(item)
-    if set(sites_by_problem) != set(receipt.problems):
+    if set(sites_by_problem) != set(binding.problems):
         raise ValidationError(
-            "AOT pointwise receipt coverage mismatch: "
-            f"missing={len(set(sites_by_problem) - set(receipt.problems))} "
-            f"extra={len(set(receipt.problems) - set(sites_by_problem))}"
+            "AOT pointwise binding coverage mismatch: "
+            f"missing={len(set(sites_by_problem) - set(binding.problems))} "
+            f"extra={len(set(binding.problems) - set(sites_by_problem))}"
         )
     capabilities: dict[str, ProviderCapability] = {}
     for sites in sites_by_problem.values():
         for item in sites:
-            capability = receipt.capability_for(item)
+            capability = binding.capability_for(item)
             capabilities.setdefault(capability.digest, capability)
     return tuple(sorted(capabilities.values(), key=lambda item: item.digest))
 
@@ -1168,7 +781,7 @@ def lower_aot_pointwise_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipt: AotPointwiseValidationReceipt | BuildBinding,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> AotPointwisePartialLowering:
@@ -1187,11 +800,11 @@ def lower_aot_pointwise_commands(
     if memory_plan.schedule_sha256 != schedule_sha256:
         raise ValidationError("AOT pointwise lowering memory plan does not match its schedule")
     capabilities = make_aot_pointwise_capabilities(
-        inventory, receipt, target_arch=target_arch
+        inventory, binding, target_arch=target_arch
     )
     inventory_by_site = {item.site_id: item for item in inventory.ops}
     capability_by_site = {
-        item.site_id: receipt.capability_for(item)
+        item.site_id: binding.capability_for(item)
         for item in inventory.ops
         if item.status == RequirementStatus.REQUIRED and item.opcode in {"add", "mul"}
     }
@@ -1220,8 +833,8 @@ def lower_aot_pointwise_commands(
             raise ValidationError("AOT pointwise scheduled operand types differ from inventory")
         payload = CudaKernelPayload.for_problem(
             problem,
-            module_bytes=receipt.module_bytes,
-            module_sha256=receipt.module_sha256,
+            module_bytes=binding.module_bytes,
+            module_sha256=binding.module_sha256,
         ).to_bytes()
         commands.append(
             AotPointwiseLoweredCommand(

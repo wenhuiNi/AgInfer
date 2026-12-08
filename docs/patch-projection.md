@@ -42,8 +42,8 @@ caller-owned CUBIN size/SHA-256. `Prepare` reconstructs and checks the
 cuBLASLt algorithm once, resolves the AOT symbol, partitions the 604,416-byte
 caller workspace, and rejects null, short, misaligned or overlapping ranges.
 
-Public tests cover Python/C++ payload agreement, corruption, strict receipt
-gates, deterministic two-op structural fusion, public intermediate refusal and
+Public tests cover Python/C++ payload agreement, corruption,
+deterministic two-op structural fusion, public intermediate refusal and
 target mismatch. Target-device acceptance uses the frozen E0 image and actual
 checkpoint weights, compares all 294,912 outputs to an independent
 double-accumulation convolution reference, requires bit-exact repeat and CUDA

@@ -15,7 +15,6 @@ from aginfer.lowering import (
 from aginfer.providers import (
     CUDA_KERNEL_PAYLOAD,
     AotActivationProblem,
-    AotActivationValidationReceipt,
     CudaKernelDType,
     CudaKernelId,
     CudaKernelPayload,
@@ -23,6 +22,7 @@ from aginfer.providers import (
     lower_aot_activation_commands,
     make_aot_activation_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -60,31 +60,17 @@ def _program() -> Program:
     )
 
 
-def _receipt(problem: AotActivationProblem) -> AotActivationValidationReceipt:
-    return AotActivationValidationReceipt(
-        problem,
-        MODULE_DIGEST,
-        100_000,
-        12_080,
-        12_080,
-        13_000,
-        2,
-        True,
-        True,
-        True,
-        True,
-        0,
-        1.0,
-        0.0,
-        0.0,
-        False,
+def _binding(problem: AotActivationProblem) -> BuildBinding:
+    payload = CudaKernelPayload.for_problem(
+        problem, module_bytes=100_000, module_sha256=MODULE_DIGEST
     )
+    return BuildBinding((problem,), (payload,))
 
 
-def _receipts() -> tuple[AotActivationValidationReceipt, ...]:
+def _bindings() -> tuple[BuildBinding, ...]:
     inventory = build_lowering_inventory(_program())
     return tuple(
-        _receipt(AotActivationProblem.from_inventory(item, target_arch=CudaArch.SM120))
+        _binding(AotActivationProblem.from_inventory(item, target_arch=CudaArch.SM120))
         for item in inventory.ops
     )
 
@@ -128,9 +114,9 @@ class AotActivationProviderTests(unittest.TestCase):
             )
 
     def test_shared_payload_round_trip_locks_gelu_problem_and_unary_abi(self) -> None:
-        for receipt in _receipts():
-            with self.subTest(problem=receipt.problem):
-                payload = receipt.payload()
+        for binding in _bindings():
+            with self.subTest(problem=binding.problem):
+                payload = binding.payload()
                 encoded = payload.to_bytes()
                 self.assertEqual(len(encoded), 128)
                 self.assertEqual(CudaKernelPayload.from_bytes(encoded), payload)
@@ -140,29 +126,14 @@ class AotActivationProviderTests(unittest.TestCase):
                 with self.assertRaisesRegex(FormatError, "exact envelopes"):
                     CudaKernelPayload.from_bytes(CUDA_KERNEL_PAYLOAD.pack(*fields))
 
-    def test_receipt_requires_full_output_capture_racecheck_and_no_ptx(self) -> None:
-        receipt = _receipts()[0]
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("full_output_compared", False, "full-output"),
-            ("racecheck_hazards", 1, "zero racecheck"),
-            ("cosine", 0.9, "correctness gate"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(
-                ValidationError, message
-            ):
-                dataclasses.replace(receipt, **{field: value})
-
     def test_capabilities_and_partial_lowering_are_exact_and_stable(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory = build_memory_plan(schedule)
-        receipts = _receipts()
+        bindings = _bindings()
         capabilities = make_aot_activation_capabilities(
-            inventory, receipts, target_arch=CudaArch.SM120
+            inventory, bindings, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 4)
         resolution = resolve_provider_capabilities(
@@ -170,7 +141,7 @@ class AotActivationProviderTests(unittest.TestCase):
         )
         self.assertTrue(resolution.complete)
         lowering = lower_aot_activation_commands(
-            schedule, inventory, memory, receipts, target_arch=CudaArch.SM120
+            schedule, inventory, memory, bindings, target_arch=CudaArch.SM120
         )
         self.assertTrue(lowering.complete)
         self.assertEqual(len(lowering.commands), 4)
@@ -181,26 +152,26 @@ class AotActivationProviderTests(unittest.TestCase):
         self.assertTrue(
             all(
                 item.command.operands[1].access == OperandAccess.WRITE
-                and item.command.capture_safe
+                and not item.command.capture_safe
                 and item.command.workspace_bytes == 0
                 for item in lowering.commands
             )
         )
         again = lower_aot_activation_commands(
-            schedule, inventory, memory, receipts, target_arch=CudaArch.SM120
+            schedule, inventory, memory, bindings, target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_aot_activation_partial_lowering(lowering),
             dump_aot_activation_partial_lowering(again),
         )
 
-    def test_duplicate_receipt_and_stage_identity_fail_closed(self) -> None:
+    def test_duplicate_binding_and_stage_identity_fail_closed(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
-        receipts = _receipts()
+        bindings = _bindings()
         with self.assertRaisesRegex(ValidationError, "duplicate problem"):
             make_aot_activation_capabilities(
-                inventory, receipts + (receipts[0],), target_arch=CudaArch.SM120
+                inventory, bindings + (bindings[0],), target_arch=CudaArch.SM120
             )
         schedule = build_execution_schedule(program)
         memory = build_memory_plan(schedule)
@@ -209,7 +180,7 @@ class AotActivationProviderTests(unittest.TestCase):
                 schedule,
                 inventory,
                 dataclasses.replace(memory, schedule_sha256="1" * 64),
-                receipts,
+                bindings,
                 target_arch=CudaArch.SM120,
             )
 

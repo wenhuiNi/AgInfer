@@ -4,7 +4,6 @@ from .build_binding import BuildBinding, is_build_binding
 
 import hashlib
 import json
-import math
 import struct
 from dataclasses import dataclass
 
@@ -26,9 +25,7 @@ from ..schema import AOT_ARCHES, CudaArch
 
 ACTION_SLICE_PAYLOAD_MAGIC = b"AISLC1\0\0"
 ACTION_SLICE_PAYLOAD = struct.Struct("<8sHH" + "I" * 20 + "Q" * 6 + "32s20s")
-ACTION_SLICE_RECEIPT_SCHEMA = "aginfer.action-slice-validation.v1"
 ACTION_SLICE_PARTIAL_LOWERING_SCHEMA = "aginfer.action-slice-partial-lowering.v1"
-ACTION_SLICE_IMPLEMENTATION = "aginfer.action_slice.f32.r50.w32.o7.v1"
 
 assert ACTION_SLICE_PAYLOAD.size == 192
 
@@ -62,17 +59,6 @@ class ActionSliceProblem:
                 "action slice operation is outside the delivered exact envelope"
             )
         return cls(target_arch)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "target_arch": self.target_arch.name_string,
-            "dtype": "f32",
-            "input_shape": [1, 50, 32],
-            "output_shape": [1, 50, 7],
-            "axis": 2,
-            "start": 0,
-            "stop": 7,
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,108 +128,6 @@ class ActionSlicePayload:
 
 
 @dataclass(frozen=True, slots=True)
-class ActionSliceValidationReceipt:
-    problem: ActionSliceProblem
-    implementation_sha256: str
-    implementation_bytes: int
-    cuda_compiler_version: int
-    cuda_runtime_version: int
-    cuda_driver_version: int
-    normal_launches: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    capture_matches_normal: bool
-    full_output_bit_exact: bool
-    contiguous_prefix_negative_detected: bool
-    racecheck_hazards: int
-    latency_ms: float
-    semantic_baseline_latency_ms: float
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.problem, ActionSliceProblem):
-            raise ValidationError("action slice receipt problem is invalid")
-        _digest(self.implementation_sha256, "implementation SHA-256")
-        for value, label in (
-            (self.implementation_bytes, "implementation bytes"),
-            (self.cuda_compiler_version, "CUDA compiler version"),
-            (self.cuda_runtime_version, "CUDA runtime version"),
-            (self.cuda_driver_version, "CUDA driver version"),
-        ):
-            _positive(value, label)
-        if self.normal_launches < 2:
-            raise ValidationError("action slice receipt requires two normal launches")
-        for value, label in (
-            (self.normal_repeat_bit_exact, "normal repeat"),
-            (self.capture_replay_bit_exact, "capture replay"),
-            (self.capture_matches_normal, "capture/normal equality"),
-            (self.full_output_bit_exact, "bit-exact full output"),
-            (self.contiguous_prefix_negative_detected, "contiguous-prefix negative control"),
-        ):
-            if value is not True:
-                raise ValidationError(f"action slice receipt requires {label}")
-        if self.racecheck_hazards != 0:
-            raise ValidationError("action slice receipt requires zero racecheck hazards")
-        if (
-            not math.isfinite(self.latency_ms)
-            or not math.isfinite(self.semantic_baseline_latency_ms)
-            or self.latency_ms <= 0
-            or self.semantic_baseline_latency_ms <= 0
-        ):
-            raise ValidationError("action slice latency evidence is invalid")
-        if self.contains_ptx is not False:
-            raise ValidationError("action slice implementation must not contain PTX")
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical(self.to_dict()).encode()).hexdigest()
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        ActionSliceProblem.from_inventory(item, target_arch=self.problem.target_arch)
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=2,
-            abi_major=1,
-            abi_minor=0,
-            provider_version=(
-                f"aginfer-aot-cuda=1;cuda-runtime={self.cuda_runtime_version};"
-                f"driver={self.cuda_driver_version}"
-            ),
-            implementation_id=ACTION_SLICE_IMPLEMENTATION,
-            implementation_digest=self.implementation_sha256,
-            target_arch=self.problem.target_arch,
-            supports_capture=True,
-            workspace_bytes=0,
-        )
-
-    def payload(self) -> ActionSlicePayload:
-        return ActionSlicePayload(
-            self.problem, self.implementation_bytes, self.implementation_sha256
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": ACTION_SLICE_RECEIPT_SCHEMA,
-            "problem": self.problem.to_dict(),
-            "implementation_sha256": self.implementation_sha256,
-            "implementation_bytes": self.implementation_bytes,
-            "cuda_compiler_version": self.cuda_compiler_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "cuda_driver_version": self.cuda_driver_version,
-            "normal_launches": self.normal_launches,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "capture_matches_normal": self.capture_matches_normal,
-            "full_output_bit_exact": self.full_output_bit_exact,
-            "contiguous_prefix_negative_detected": self.contiguous_prefix_negative_detected,
-            "racecheck_hazards": self.racecheck_hazards,
-            "latency_ms": self.latency_ms,
-            "semantic_baseline_latency_ms": self.semantic_baseline_latency_ms,
-            "contains_ptx": self.contains_ptx,
-        }
-
-
-@dataclass(frozen=True, slots=True)
 class ActionSliceLoweredCommand:
     execution_index: int
     site: str
@@ -302,26 +186,26 @@ class ActionSlicePartialLowering:
 
 def make_action_slice_capabilities(
     inventory: LoweringInventory,
-    receipt: ActionSliceValidationReceipt | BuildBinding,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
     if not isinstance(inventory, LoweringInventory):
         raise ValidationError("action slice capabilities require an inventory")
-    if not (isinstance(receipt, ActionSliceValidationReceipt) or is_build_binding(receipt, ActionSliceProblem)):
-        raise ValidationError("action slice receipt is invalid")
-    if receipt.problem.target_arch != target_arch:
-        raise ValidationError("action slice receipt target differs from capability target")
+    if not is_build_binding(binding, ActionSliceProblem):
+        raise ValidationError("action slice binding is invalid")
+    if binding.problem.target_arch != target_arch:
+        raise ValidationError("action slice binding target differs from capability target")
     result: dict[str, ProviderCapability] = {}
     for item in inventory.ops:
         try:
             ActionSliceProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         result.setdefault(capability.digest, capability)
     if not result:
-        raise ValidationError("action slice receipt matched no inventory site")
+        raise ValidationError("action slice binding matched no inventory site")
     return tuple(sorted(result.values(), key=lambda item: item.digest))
 
 
@@ -329,7 +213,7 @@ def lower_action_slice_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipt: ActionSliceValidationReceipt | BuildBinding,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> ActionSlicePartialLowering:
@@ -342,7 +226,7 @@ def lower_action_slice_commands(
     if {item.value_id for item in memory_plan.allocations} != set(range(len(schedule.values))):
         raise ValidationError("action slice memory plan has incomplete value coverage")
     capabilities = make_action_slice_capabilities(
-        inventory, receipt, target_arch=target_arch
+        inventory, binding, target_arch=target_arch
     )
     by_site = {item.site_id: item for item in inventory.ops}
     consumers: dict[int, list[ScheduledOp]] = {}
@@ -369,7 +253,7 @@ def lower_action_slice_commands(
             or tuple(schedule.values[index].type for index in op.outputs) != item.output_types
         ):
             raise ValidationError("action slice scheduled types differ from inventory")
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         commands.append(
             ActionSliceLoweredCommand(
                 op.execution_index,
@@ -384,7 +268,7 @@ def lower_action_slice_commands(
                         CommandOperand(op.inputs[0], OperandAccess.READ),
                         CommandOperand(op.outputs[0], OperandAccess.WRITE),
                     ),
-                    receipt.payload().to_bytes(),
+                    binding.payload().to_bytes(),
                     capture_safe=capability.supports_capture,
                 ),
             )

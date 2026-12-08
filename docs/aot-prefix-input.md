@@ -42,7 +42,7 @@ geometry, alignment and byte bounds plus the caller-owned CUBIN size/SHA-256.
 `Prepare` validates the architecture, module identity, symbol, every binding,
 size and alignment, all read/write overlaps and all output/output overlaps.
 
-Public tests cover Python/C++ payload agreement, strict receipt gates,
+Public tests cover Python/C++ payload agreement,
 deterministic structural fusion, literal/dataflow/consumer/public-output/target
 negatives and exclusion of the fused literals from offline materialization.
 Target-device acceptance uses the frozen E0 inputs and oracle: all 1,982,464

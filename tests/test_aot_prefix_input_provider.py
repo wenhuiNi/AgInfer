@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import dataclasses
 import math
 import unittest
 
@@ -17,11 +16,11 @@ from aginfer.providers import (
     PREFIX_INPUT_PAYLOAD,
     PrefixInputPayload,
     PrefixInputProblem,
-    PrefixInputValidationReceipt,
     dump_prefix_input_partial_lowering,
     lower_prefix_input_commands,
     make_prefix_input_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -87,12 +86,9 @@ def _program(*, scale: float = math.sqrt(2048.0), expose_intermediate: bool = Fa
     )
 
 
-def _receipt() -> PrefixInputValidationReceipt:
-    return PrefixInputValidationReceipt(
-        PrefixInputProblem(CudaArch.SM120), IMPLEMENTATION_DIGEST, 150_000,
-        12_080, 12_080, 13_000, 2, True, True, True, True, True, True,
-        True, 0, 0.05, 0.2, False,
-    )
+def _binding() -> BuildBinding:
+    problem = PrefixInputProblem(CudaArch.SM120)
+    return BuildBinding((problem,), (PrefixInputPayload(problem, 150_000, IMPLEMENTATION_DIGEST),))
 
 
 class AotPrefixInputProviderTests(unittest.TestCase):
@@ -108,30 +104,14 @@ class AotPrefixInputProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(FormatError, "fixed size"):
             PrefixInputPayload.from_bytes(encoded[:-1])
 
-    def test_receipt_requires_exact_controls_capture_speedup_and_no_ptx(self) -> None:
-        receipt = _receipt()
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("full_outputs_exact", False, "exact full outputs"),
-            ("bf16_rounding_negative_detected", False, "BF16 rounding"),
-            ("mask_hole_negative_detected", False, "mask-hole"),
-            ("invalid_token_guarded", False, "invalid-token"),
-            ("racecheck_hazards", 1, "zero racecheck"),
-            ("original_chain_latency_ms", 0.01, "latency evidence"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(ValidationError, message):
-                dataclasses.replace(receipt, **{field: value})
-
     def test_exact_region_fuses_thirteen_ops_and_excludes_its_literals(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory = build_memory_plan(schedule)
-        capabilities = make_prefix_input_capabilities(inventory, _receipt(), target_arch=CudaArch.SM120)
+        capabilities = make_prefix_input_capabilities(inventory, _binding(), target_arch=CudaArch.SM120)
         self.assertEqual(len(capabilities), 1)
-        lowering = lower_prefix_input_commands(schedule, inventory, memory, _receipt(), target_arch=CudaArch.SM120)
+        lowering = lower_prefix_input_commands(schedule, inventory, memory, _binding(), target_arch=CudaArch.SM120)
         self.assertEqual(len(lowering.commands), 1)
         self.assertEqual(len(lowering.fused_execution_indices), 13)
         self.assertEqual(
@@ -142,7 +122,7 @@ class AotPrefixInputProviderTests(unittest.TestCase):
             schedule, inventory, excluded_execution_indices=set(lowering.fused_execution_indices)
         )
         self.assertFalse(materialization.records)
-        again = lower_prefix_input_commands(schedule, inventory, memory, _receipt(), target_arch=CudaArch.SM120)
+        again = lower_prefix_input_commands(schedule, inventory, memory, _binding(), target_arch=CudaArch.SM120)
         self.assertEqual(dump_prefix_input_partial_lowering(lowering), dump_prefix_input_partial_lowering(again))
 
     def test_region_refuses_wrong_literal_public_intermediate_and_target(self) -> None:
@@ -154,11 +134,11 @@ class AotPrefixInputProviderTests(unittest.TestCase):
             schedule = build_execution_schedule(program)
             with self.subTest(message=message), self.assertRaisesRegex(ValidationError, message):
                 lower_prefix_input_commands(
-                    schedule, inventory, build_memory_plan(schedule), _receipt(), target_arch=CudaArch.SM120
+                    schedule, inventory, build_memory_plan(schedule), _binding(), target_arch=CudaArch.SM120
                 )
         with self.assertRaisesRegex(ValidationError, "target differs"):
             make_prefix_input_capabilities(
-                build_lowering_inventory(_program()), _receipt(), target_arch=CudaArch.SM110
+                build_lowering_inventory(_program()), _binding(), target_arch=CudaArch.SM110
             )
 
 

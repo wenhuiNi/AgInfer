@@ -28,7 +28,7 @@ and rejects a mismatched architecture or module, null, short or misaligned
 bindings, and any input/output overlap.
 
 Public tests cover the geometric endpoints and ordering, exact capability and
-payload agreement, corrupt fields, receipt gates, deterministic lowering and
+payload agreement, corrupt fields, deterministic lowering and
 stage identity. Target-device acceptance compares all 10,240 outputs for the
 ten E0 timesteps with an independently generated LeRobot/OpenPI CUDA oracle,
 requires bit-exact repeat and CUDA Graph replay, detects F32-period semantics,

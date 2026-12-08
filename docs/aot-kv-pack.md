@@ -35,7 +35,7 @@ The first tensor-only BF16 E2 baseline uses this explicit, observable pack comma
 provider-managed placement into persistent contiguous KV storage is a later
 post-E2 optimization; it must not be introduced as hidden runtime state.
 
-The public tests cover exact payload parsing, strict receipt gates, structural
+The public tests cover exact payload parsing, structural
 recognition, deterministic lowering, and visible-intermediate/wrong-target
 refusal. The target-device gate additionally requires complete bit-exact K/V
 comparison, bit-exact repeat and CUDA Graph replay, zero racecheck hazards,

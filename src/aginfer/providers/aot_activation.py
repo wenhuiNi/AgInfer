@@ -4,148 +4,21 @@ from .build_binding import BuildBinding, is_build_binding
 
 import hashlib
 import json
-import math
 from dataclasses import dataclass
 
 from ..errors import ValidationError
 from ..lowering.capability import ProviderCapability, dump_provider_capabilities
 from ..lowering.command import CommandOperand, CommandTag, OperandAccess, ProviderCommand
-from ..lowering.inventory import (
-    InventoryOp,
-    LoweringInventory,
-    dump_lowering_inventory,
-)
+from ..lowering.inventory import LoweringInventory, dump_lowering_inventory
 from ..lowering.memory import MemoryPlan
 from ..lowering.schedule import ExecutionSchedule, dump_execution_schedule
 from ..schema import CudaArch
-from .aot_cuda import (
-    CUDA_KERNEL_PROVIDER_ABI_MAJOR,
-    CUDA_KERNEL_PROVIDER_ABI_MINOR,
-    CUDA_KERNEL_PROVIDER_ID,
-    CUDA_KERNEL_PROVIDER_VERSION,
-    AotActivationProblem,
-    CudaKernelDType,
-    CudaKernelPayload,
-)
+from .aot_cuda import AotActivationProblem
 
 
-AOT_ACTIVATION_RECEIPT_SCHEMA = "aginfer.aot-activation-validation.v1"
 AOT_ACTIVATION_PARTIAL_LOWERING_SCHEMA = (
     "aginfer.aot-activation-partial-lowering.v1"
 )
-
-
-@dataclass(frozen=True, slots=True)
-class AotActivationValidationReceipt:
-    problem: AotActivationProblem
-    implementation_sha256: str
-    implementation_bytes: int
-    cuda_compiler_version: int
-    cuda_runtime_version: int
-    cuda_driver_version: int
-    normal_launches: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    capture_matches_normal: bool
-    full_output_compared: bool
-    racecheck_hazards: int
-    cosine: float
-    max_abs: float
-    p99_abs: float
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.problem, AotActivationProblem):
-            raise ValidationError("AOT activation receipt problem is invalid")
-        _digest(self.implementation_sha256, "implementation SHA-256")
-        for value, label in (
-            (self.implementation_bytes, "implementation bytes"),
-            (self.cuda_compiler_version, "CUDA compiler version"),
-            (self.cuda_runtime_version, "CUDA runtime version"),
-            (self.cuda_driver_version, "CUDA driver version"),
-        ):
-            _positive(value, label)
-        if self.normal_launches < 2:
-            raise ValidationError("AOT activation receipt requires two normal launches")
-        for value, label in (
-            (self.normal_repeat_bit_exact, "normal repeat"),
-            (self.capture_replay_bit_exact, "capture replay"),
-            (self.capture_matches_normal, "capture/normal equality"),
-            (self.full_output_compared, "full-output comparison"),
-        ):
-            if value is not True:
-                raise ValidationError(f"AOT activation receipt requires {label}")
-        if self.racecheck_hazards != 0:
-            raise ValidationError("AOT activation receipt requires zero racecheck hazards")
-        f32 = self.problem.dtype == CudaKernelDType.F32
-        max_abs_gate = 0.00001 if f32 else 0.015625
-        p99_gate = 0.000002 if f32 else 0.0078125
-        if (
-            not math.isfinite(self.cosine)
-            or self.cosine < 0.99999
-            or not math.isfinite(self.max_abs)
-            or self.max_abs > max_abs_gate
-            or not math.isfinite(self.p99_abs)
-            or self.p99_abs > p99_gate
-        ):
-            raise ValidationError("AOT activation correctness gate failed")
-        if self.contains_ptx is not False:
-            raise ValidationError("AOT activation implementation must not contain PTX")
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical_json(self.to_dict()).encode()).hexdigest()
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        problem = AotActivationProblem.from_inventory(
-            item, target_arch=self.problem.target_arch
-        )
-        if problem != self.problem:
-            raise ValidationError("AOT activation receipt does not cover this problem")
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=CUDA_KERNEL_PROVIDER_ID,
-            abi_major=CUDA_KERNEL_PROVIDER_ABI_MAJOR,
-            abi_minor=CUDA_KERNEL_PROVIDER_ABI_MINOR,
-            provider_version=(
-                f"{CUDA_KERNEL_PROVIDER_VERSION};"
-                f"cuda-runtime={self.cuda_runtime_version};"
-                f"driver={self.cuda_driver_version}"
-            ),
-            implementation_id=self.problem.kernel_id.implementation_id,
-            implementation_digest=self.implementation_sha256,
-            target_arch=self.problem.target_arch,
-            supports_capture=True,
-            workspace_bytes=0,
-        )
-
-    def payload(self) -> CudaKernelPayload:
-        return CudaKernelPayload.for_problem(
-            self.problem,
-            module_bytes=self.implementation_bytes,
-            module_sha256=self.implementation_sha256,
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": AOT_ACTIVATION_RECEIPT_SCHEMA,
-            "problem": self.problem.to_dict(),
-            "implementation_sha256": self.implementation_sha256,
-            "implementation_bytes": self.implementation_bytes,
-            "cuda_compiler_version": self.cuda_compiler_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "cuda_driver_version": self.cuda_driver_version,
-            "normal_launches": self.normal_launches,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "capture_matches_normal": self.capture_matches_normal,
-            "full_output_compared": self.full_output_compared,
-            "racecheck_hazards": self.racecheck_hazards,
-            "cosine": self.cosine,
-            "max_abs": self.max_abs,
-            "p99_abs": self.p99_abs,
-            "contains_ptx": self.contains_ptx,
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,32 +78,32 @@ class AotActivationPartialLowering:
         }
 
 
-def _receipt_map(
-    receipts: tuple[AotActivationValidationReceipt | BuildBinding, ...], *, target_arch: CudaArch
-) -> dict[AotActivationProblem, AotActivationValidationReceipt]:
-    if not isinstance(receipts, tuple) or not receipts:
-        raise ValidationError("AOT activation receipts must be a non-empty tuple")
-    result: dict[AotActivationProblem, AotActivationValidationReceipt] = {}
-    for receipt in receipts:
-        if not (isinstance(receipt, AotActivationValidationReceipt) or is_build_binding(receipt, AotActivationProblem)):
-            raise ValidationError("AOT activation receipt is invalid")
-        if receipt.problem.target_arch != target_arch:
-            raise ValidationError("AOT activation receipt target differs from capability target")
-        if receipt.problem in result:
-            raise ValidationError("AOT activation receipts contain a duplicate problem")
-        result[receipt.problem] = receipt
+def _binding_map(
+    bindings: tuple[BuildBinding, ...], *, target_arch: CudaArch
+) -> dict[AotActivationProblem, BuildBinding]:
+    if not isinstance(bindings, tuple) or not bindings:
+        raise ValidationError("AOT activation bindings must be a non-empty tuple")
+    result: dict[AotActivationProblem, BuildBinding] = {}
+    for binding in bindings:
+        if not is_build_binding(binding, AotActivationProblem):
+            raise ValidationError("AOT activation binding is invalid")
+        if binding.problem.target_arch != target_arch:
+            raise ValidationError("AOT activation binding target differs from capability target")
+        if binding.problem in result:
+            raise ValidationError("AOT activation bindings contain a duplicate problem")
+        result[binding.problem] = binding
     return result
 
 
 def make_aot_activation_capabilities(
     inventory: LoweringInventory,
-    receipts: tuple[AotActivationValidationReceipt | BuildBinding, ...],
+    bindings: tuple[BuildBinding, ...],
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
     if not isinstance(inventory, LoweringInventory):
         raise ValidationError("AOT activation capabilities require a LoweringInventory")
-    by_problem = _receipt_map(receipts, target_arch=target_arch)
+    by_problem = _binding_map(bindings, target_arch=target_arch)
     capabilities: dict[str, ProviderCapability] = {}
     matched: set[AotActivationProblem] = set()
     for item in inventory.ops:
@@ -242,15 +115,15 @@ def make_aot_activation_capabilities(
             )
         except ValidationError:
             continue
-        receipt = by_problem.get(problem)
-        if receipt is None:
+        binding = by_problem.get(problem)
+        if binding is None:
             continue
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         capabilities.setdefault(capability.digest, capability)
         matched.add(problem)
     if set(by_problem) - matched:
         raise ValidationError(
-            "AOT activation receipt matched no inventory site for one problem"
+            "AOT activation binding matched no inventory site for one problem"
         )
     return tuple(sorted(capabilities.values(), key=lambda item: item.digest))
 
@@ -259,7 +132,7 @@ def lower_aot_activation_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipts: tuple[AotActivationValidationReceipt | BuildBinding, ...],
+    bindings: tuple[BuildBinding, ...],
     *,
     target_arch: CudaArch,
 ) -> AotActivationPartialLowering:
@@ -282,9 +155,9 @@ def lower_aot_activation_commands(
     ):
         raise ValidationError("AOT activation memory plan has incomplete value coverage")
 
-    by_problem = _receipt_map(receipts, target_arch=target_arch)
+    by_problem = _binding_map(bindings, target_arch=target_arch)
     capabilities = make_aot_activation_capabilities(
-        inventory, receipts, target_arch=target_arch
+        inventory, bindings, target_arch=target_arch
     )
     inventory_by_site = {item.site_id: item for item in inventory.ops}
     commands: list[AotActivationLoweredCommand] = []
@@ -299,8 +172,8 @@ def lower_aot_activation_commands(
             )
         except ValidationError:
             continue
-        receipt = by_problem.get(problem)
-        if receipt is None:
+        binding = by_problem.get(problem)
+        if binding is None:
             continue
         if len(op.inputs) != 1 or len(op.outputs) != 1:
             raise ValidationError("AOT activation scheduled arity is invalid")
@@ -310,7 +183,7 @@ def lower_aot_activation_commands(
             raise ValidationError(
                 "AOT activation scheduled operand types differ from inventory"
             )
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         commands.append(
             AotActivationLoweredCommand(
                 op.execution_index,
@@ -325,7 +198,7 @@ def lower_aot_activation_commands(
                         CommandOperand(op.inputs[0], OperandAccess.READ),
                         CommandOperand(op.outputs[0], OperandAccess.WRITE),
                     ),
-                    payload=receipt.payload().to_bytes(),
+                    payload=binding.payload().to_bytes(),
                     capture_safe=capability.supports_capture,
                 ),
             )

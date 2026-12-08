@@ -27,11 +27,11 @@ from aginfer.providers import (
     ACTION_SLICE_PAYLOAD,
     ActionSlicePayload,
     ActionSliceProblem,
-    ActionSliceValidationReceipt,
     dump_action_slice_partial_lowering,
     lower_action_slice_commands,
     make_action_slice_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -61,26 +61,10 @@ def _program(*, consumer: bool = False, device: Device = Device.CUDA) -> Program
     )
 
 
-def _receipt() -> ActionSliceValidationReceipt:
+def _binding() -> BuildBinding:
     item = build_lowering_inventory(_program()).ops[0]
-    return ActionSliceValidationReceipt(
-        ActionSliceProblem.from_inventory(item, target_arch=CudaArch.SM120),
-        MODULE_DIGEST,
-        181_000,
-        12_080,
-        12_080,
-        13_000,
-        2,
-        True,
-        True,
-        True,
-        True,
-        True,
-        0,
-        0.002,
-        0.0021,
-        False,
-    )
+    problem = ActionSliceProblem.from_inventory(item, target_arch=CudaArch.SM120)
+    return BuildBinding((problem,), (ActionSlicePayload(problem, 181_000, MODULE_DIGEST),))
 
 
 class AotActionSliceProviderTests(unittest.TestCase):
@@ -114,30 +98,14 @@ class AotActionSliceProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "delivered AOT architecture"):
             ActionSliceProblem.from_inventory(item, target_arch=CudaArch.SM110)
 
-    def test_receipt_requires_bit_exact_capture_negative_and_racecheck(self) -> None:
-        receipt = _receipt()
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("full_output_bit_exact", False, "bit-exact"),
-            ("contiguous_prefix_negative_detected", False, "negative control"),
-            ("racecheck_hazards", 1, "zero racecheck"),
-            ("latency_ms", 0.0, "latency evidence"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(
-                ValidationError, message
-            ):
-                dataclasses.replace(receipt, **{field: value})
-
     def test_capability_and_terminal_lowering_are_deterministic(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory = build_memory_plan(schedule)
-        receipt = _receipt()
+        binding = _binding()
         capabilities = make_action_slice_capabilities(
-            inventory, receipt, target_arch=CudaArch.SM120
+            inventory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 1)
         self.assertTrue(
@@ -146,7 +114,7 @@ class AotActionSliceProviderTests(unittest.TestCase):
             ).complete
         )
         lowering = lower_action_slice_commands(
-            schedule, inventory, memory, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory, binding, target_arch=CudaArch.SM120
         )
         self.assertTrue(lowering.complete)
         self.assertEqual(len(lowering.commands), 1)
@@ -155,7 +123,7 @@ class AotActionSliceProviderTests(unittest.TestCase):
             (OperandAccess.READ, OperandAccess.WRITE),
         )
         again = lower_action_slice_commands(
-            schedule, inventory, memory, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_action_slice_partial_lowering(lowering),
@@ -168,7 +136,7 @@ class AotActionSliceProviderTests(unittest.TestCase):
                 build_execution_schedule(internal),
                 internal_inventory,
                 build_memory_plan(build_execution_schedule(internal)),
-                receipt,
+                binding,
                 target_arch=CudaArch.SM120,
             )
 

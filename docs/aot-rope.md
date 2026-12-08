@@ -35,8 +35,8 @@ tensor byte sizes, CUBIN byte size, and CUBIN SHA-256. It contains no pointers
 or symbol strings.
 
 The CUBIN digest distinguishes corrected arithmetic from earlier builds with
-final-only rounding. A receipt for an earlier module cannot validate the new
-module merely by replacing its digest; numerical evidence must be rerun.
+final-only rounding. Results for an earlier module do not validate the new
+one; numerical evidence must be rerun.
 
 `AotRopeCommand::Prepare` validates the payload, active architecture,
 caller-owned module identity, all three tensor bindings, and output

@@ -16,7 +16,6 @@ from aginfer.lowering import (
 from aginfer.providers import (
     CUDA_KERNEL_PAYLOAD,
     AotCastProblem,
-    AotCastValidationReceipt,
     CudaKernelDType,
     CudaKernelId,
     CudaKernelPayload,
@@ -24,6 +23,7 @@ from aginfer.providers import (
     lower_aot_cast_commands,
     make_aot_cast_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -56,7 +56,7 @@ def _program(*, colliding_numel: bool = False) -> Program:
     )
 
 
-def _receipt(inventory=None) -> AotCastValidationReceipt:
+def _binding(inventory=None) -> BuildBinding:
     selected = inventory or build_lowering_inventory(_program())
     problems = tuple(
         sorted(
@@ -68,26 +68,14 @@ def _receipt(inventory=None) -> AotCastValidationReceipt:
             key=lambda item: (int(item.kernel_id), item.numel),
         )
     )
-    return AotCastValidationReceipt(
-        target_arch=CudaArch.SM120,
-        module_bytes=12_296,
-        module_sha256=MODULE_DIGEST,
-        cuda_driver_version=13_000,
-        cuda_runtime_version=12_080,
-        problems=problems,
-        symbols=tuple(
-            item.symbol
-            for item in (
-                CudaKernelId.CAST_BF16_TO_F32,
-                CudaKernelId.CAST_F32_TO_BF16,
-                CudaKernelId.CAST_BOOL_TO_I32,
+    return BuildBinding(
+        problems,
+        tuple(
+            CudaKernelPayload.for_problem(
+                problem, module_bytes=12_296, module_sha256=MODULE_DIGEST
             )
+            for problem in problems
         ),
-        normal_launches_per_problem=2,
-        normal_repeat_bit_exact=True,
-        capture_replay_bit_exact=True,
-        full_output_compared=True,
-        contains_ptx=False,
     )
 
 
@@ -139,7 +127,7 @@ class AotCudaProviderTests(unittest.TestCase):
         self.assertEqual(CudaKernelPayload.from_bytes(encoded), payload)
         self.assertEqual(CudaKernelPayload.from_bytes(encoded).to_bytes(), encoded)
         self.assertEqual(payload.grid_x, 200)
-        self.assertNotIn(problem.kernel_id.symbol.encode(), encoded)
+        self.assertNotIn(b"aginfer_", encoded)
         self.assertEqual(
             hashlib.sha256(encoded).hexdigest(),
             "255e264cd13c11cc34572af6f4553daf860449479499d1a30702f3ef3934a82c",
@@ -174,31 +162,15 @@ class AotCudaProviderTests(unittest.TestCase):
             with self.subTest(index=index), self.assertRaisesRegex(FormatError, message):
                 CudaKernelPayload.from_bytes(CUDA_KERNEL_PAYLOAD.pack(*changed))
 
-    def test_receipt_round_trip_and_evidence_are_strict(self) -> None:
-        receipt = _receipt()
-        self.assertEqual(AotCastValidationReceipt.from_dict(receipt.to_dict()), receipt)
-        for key, value, message in (
-            ("extra", True, "unknown or missing"),
-            ("normal_launches_per_problem", 1, "two launches"),
-            ("normal_repeat_bit_exact", False, "normal repeats"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("full_output_compared", False, "full-output"),
-            ("contains_ptx", True, "without embedded PTX"),
-        ):
-            record = receipt.to_dict()
-            record[key] = value
-            with self.subTest(key=key), self.assertRaisesRegex(ValidationError, message):
-                AotCastValidationReceipt.from_dict(record)
-
     def test_equal_numel_different_shapes_get_distinct_capabilities(self) -> None:
         inventory = build_lowering_inventory(_program(colliding_numel=True))
-        receipt = _receipt(inventory)
+        binding = _binding(inventory)
         capabilities = make_aot_cast_capabilities(
-            inventory, receipt, target_arch=CudaArch.SM120
+            inventory, binding, target_arch=CudaArch.SM120
         )
         bf16_to_f32 = [
             item for item in capabilities
-            if item.implementation_id == "aginfer.cast.bf16_to_f32.v1"
+            if item.input_types[0].dtype == "bf16"
         ]
         self.assertEqual(len(capabilities), 4)
         self.assertEqual(len(bf16_to_f32), 2)
@@ -211,9 +183,9 @@ class AotCudaProviderTests(unittest.TestCase):
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory_plan = build_memory_plan(schedule)
-        receipt = _receipt(inventory)
+        binding = _binding(inventory)
         capabilities = make_aot_cast_capabilities(
-            inventory, receipt, target_arch=CudaArch.SM120
+            inventory, binding, target_arch=CudaArch.SM120
         )
         resolution = resolve_provider_capabilities(
             inventory, capabilities, target_arch=CudaArch.SM120, strict=True
@@ -221,7 +193,7 @@ class AotCudaProviderTests(unittest.TestCase):
         self.assertTrue(resolution.complete)
         self.assertEqual(len(resolution.receipts), 3)
         lowering = lower_aot_cast_commands(
-            schedule, inventory, memory_plan, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory_plan, binding, target_arch=CudaArch.SM120
         )
         self.assertTrue(lowering.complete)
         self.assertEqual(len(lowering.commands), 3)
@@ -236,7 +208,7 @@ class AotCudaProviderTests(unittest.TestCase):
             (OperandAccess.READ, OperandAccess.WRITE),
         )
         again = lower_aot_cast_commands(
-            schedule, inventory, memory_plan, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory_plan, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_aot_cast_partial_lowering(lowering),

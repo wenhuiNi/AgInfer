@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import struct
 from dataclasses import dataclass
 
@@ -20,6 +19,7 @@ from ..lowering.inventory import (
 from ..lowering.memory import MemoryPlan
 from ..lowering.schedule import ExecutionSchedule, dump_execution_schedule
 from ..schema import AOT_ARCHES, CudaArch
+from .build_binding import BuildBinding, is_build_binding
 
 
 LAYER_NORM_PAYLOAD_MAGIC = b"AILNR1\0\0"
@@ -28,12 +28,6 @@ LAYER_NORM_SCHEMA_MINOR = 0
 LAYER_NORM_PAYLOAD = struct.Struct(
     "<8sHH" + "I" * 19 + "f" + "Q" * 5 + "32s28s"
 )
-LAYER_NORM_PROVIDER_ID = 2
-LAYER_NORM_PROVIDER_ABI_MAJOR = 1
-LAYER_NORM_PROVIDER_ABI_MINOR = 0
-LAYER_NORM_PROVIDER_VERSION = "aginfer-aot-cuda=1"
-LAYER_NORM_IMPLEMENTATION = "aginfer.layer_norm.f32.rows256.width1152.v1"
-LAYER_NORM_RECEIPT_SCHEMA = "aginfer.layer-norm-validation.v1"
 LAYER_NORM_PARTIAL_LOWERING_SCHEMA = "aginfer.layer-norm-partial-lowering.v1"
 LAYER_NORM_TENSOR_BYTES = 1 * 256 * 1152 * 4
 LAYER_NORM_PARAMETER_BYTES = 1152 * 4
@@ -75,16 +69,6 @@ class LayerNormProblem:
                 "AOT LayerNorm site is outside the F32 rows256/width1152 envelope"
             )
         return cls(target_arch)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "target_arch": self.target_arch.name_string,
-            "input": [1, 256, 1152],
-            "parameters": [1152],
-            "output": [1, 256, 1152],
-            "dtype": "f32",
-            "epsilon": 1.0e-6,
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,113 +141,6 @@ class LayerNormPayload:
 
 
 @dataclass(frozen=True, slots=True)
-class LayerNormValidationReceipt:
-    problem: LayerNormProblem
-    implementation_sha256: str
-    implementation_bytes: int
-    cuda_compiler_version: int
-    cuda_runtime_version: int
-    cuda_driver_version: int
-    normal_launches: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    capture_matches_normal: bool
-    full_output_compared: bool
-    racecheck_hazards: int
-    cosine: float
-    max_abs: float
-    p99_abs: float
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.problem, LayerNormProblem):
-            raise ValidationError("AOT LayerNorm receipt problem is invalid")
-        _digest(self.implementation_sha256, "implementation SHA-256")
-        for value, label in (
-            (self.implementation_bytes, "implementation bytes"),
-            (self.cuda_compiler_version, "CUDA compiler version"),
-            (self.cuda_runtime_version, "CUDA runtime version"),
-            (self.cuda_driver_version, "CUDA driver version"),
-        ):
-            _positive(value, label)
-        if self.normal_launches < 2:
-            raise ValidationError("AOT LayerNorm receipt requires two normal launches")
-        for value, label in (
-            (self.normal_repeat_bit_exact, "normal repeat"),
-            (self.capture_replay_bit_exact, "capture replay"),
-            (self.capture_matches_normal, "capture/normal equality"),
-            (self.full_output_compared, "full-output comparison"),
-        ):
-            if value is not True:
-                raise ValidationError(f"AOT LayerNorm receipt requires {label}")
-        if self.racecheck_hazards != 0:
-            raise ValidationError("AOT LayerNorm receipt requires zero racecheck hazards")
-        if (
-            not math.isfinite(self.cosine)
-            or self.cosine < 0.99999
-            or not math.isfinite(self.max_abs)
-            or self.max_abs > 0.00025
-            or not math.isfinite(self.p99_abs)
-            or self.p99_abs > 0.000125
-        ):
-            raise ValidationError("AOT LayerNorm correctness gate failed")
-        if self.contains_ptx is not False:
-            raise ValidationError("AOT LayerNorm implementation must not contain PTX")
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical_json(self.to_dict()).encode()).hexdigest()
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        problem = LayerNormProblem.from_inventory(
-            item, target_arch=self.problem.target_arch
-        )
-        if problem != self.problem:
-            raise ValidationError("AOT LayerNorm receipt does not cover this problem")
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=LAYER_NORM_PROVIDER_ID,
-            abi_major=LAYER_NORM_PROVIDER_ABI_MAJOR,
-            abi_minor=LAYER_NORM_PROVIDER_ABI_MINOR,
-            provider_version=(
-                f"{LAYER_NORM_PROVIDER_VERSION};"
-                f"cuda-runtime={self.cuda_runtime_version};driver={self.cuda_driver_version}"
-            ),
-            implementation_id=LAYER_NORM_IMPLEMENTATION,
-            implementation_digest=self.implementation_sha256,
-            target_arch=self.problem.target_arch,
-            supports_capture=True,
-            workspace_bytes=0,
-        )
-
-    def payload(self) -> LayerNormPayload:
-        return LayerNormPayload(
-            self.problem, self.implementation_bytes, self.implementation_sha256
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": LAYER_NORM_RECEIPT_SCHEMA,
-            "problem": self.problem.to_dict(),
-            "implementation_sha256": self.implementation_sha256,
-            "implementation_bytes": self.implementation_bytes,
-            "cuda_compiler_version": self.cuda_compiler_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "cuda_driver_version": self.cuda_driver_version,
-            "normal_launches": self.normal_launches,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "capture_matches_normal": self.capture_matches_normal,
-            "full_output_compared": self.full_output_compared,
-            "racecheck_hazards": self.racecheck_hazards,
-            "cosine": self.cosine,
-            "max_abs": self.max_abs,
-            "p99_abs": self.p99_abs,
-            "contains_ptx": self.contains_ptx,
-        }
-
-
-@dataclass(frozen=True, slots=True)
 class LayerNormLoweredCommand:
     execution_index: int
     site: str
@@ -322,12 +199,14 @@ class LayerNormPartialLowering:
 
 def make_layer_norm_capabilities(
     inventory: LoweringInventory,
-    receipt: LayerNormValidationReceipt,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
-    if receipt.problem.target_arch != target_arch:
-        raise ValidationError("AOT LayerNorm receipt target differs from capability target")
+    if not is_build_binding(binding, LayerNormProblem):
+        raise ValidationError("AOT LayerNorm binding is invalid")
+    if binding.problem.target_arch != target_arch:
+        raise ValidationError("AOT LayerNorm binding target differs from capability target")
     capabilities: dict[str, ProviderCapability] = {}
     matched = 0
     for item in inventory.ops:
@@ -337,11 +216,11 @@ def make_layer_norm_capabilities(
             LayerNormProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         capabilities.setdefault(capability.digest, capability)
         matched += 1
     if matched == 0:
-        raise ValidationError("AOT LayerNorm receipt matched no inventory sites")
+        raise ValidationError("AOT LayerNorm binding matched no inventory sites")
     return tuple(sorted(capabilities.values(), key=lambda item: item.digest))
 
 
@@ -349,7 +228,7 @@ def lower_layer_norm_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipt: LayerNormValidationReceipt,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> LayerNormPartialLowering:
@@ -365,7 +244,7 @@ def lower_layer_norm_commands(
         raise ValidationError("AOT LayerNorm memory plan has incomplete value coverage")
 
     capabilities = make_layer_norm_capabilities(
-        inventory, receipt, target_arch=target_arch
+        inventory, binding, target_arch=target_arch
     )
     inventory_by_site = {item.site_id: item for item in inventory.ops}
     commands: list[LayerNormLoweredCommand] = []
@@ -380,7 +259,7 @@ def lower_layer_norm_commands(
             continue
         if len(op.inputs) != 3 or len(op.outputs) != 1:
             raise ValidationError("AOT LayerNorm scheduled arity is invalid")
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         commands.append(
             LayerNormLoweredCommand(
                 op.execution_index,
@@ -397,7 +276,7 @@ def lower_layer_norm_commands(
                         CommandOperand(op.inputs[2], OperandAccess.READ),
                         CommandOperand(op.outputs[0], OperandAccess.WRITE),
                     ),
-                    payload=receipt.payload().to_bytes(),
+                    payload=binding.payload().to_bytes(),
                     capture_safe=capability.supports_capture,
                 ),
             )

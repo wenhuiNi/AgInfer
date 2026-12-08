@@ -33,12 +33,6 @@ KV_PACK_PAYLOAD_MAGIC = b"AIKVP1\0\0"
 KV_PACK_SCHEMA_MAJOR = 1
 KV_PACK_SCHEMA_MINOR = 0
 KV_PACK_PAYLOAD = struct.Struct("<8sHH" + "I" * 20 + "Q" * 6 + "32s20s")
-KV_PACK_PROVIDER_ID = 2
-KV_PACK_PROVIDER_ABI_MAJOR = 1
-KV_PACK_PROVIDER_ABI_MINOR = 0
-KV_PACK_PROVIDER_VERSION = "aginfer-aot-cuda=1"
-KV_PACK_IMPLEMENTATION = "aginfer.kv_pack.bf16.h1.s968_s50.d256.v1"
-KV_PACK_RECEIPT_SCHEMA = "aginfer.kv-pack-validation.v1"
 KV_PACK_PARTIAL_LOWERING_SCHEMA = "aginfer.kv-pack-partial-lowering.v1"
 KV_PACK_VARIANT = 1
 
@@ -80,16 +74,6 @@ class KvPackProblem:
         ):
             raise ValidationError("KV pack anchor is outside the delivered exact envelope")
         return cls(target_arch)
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "target_arch": self.target_arch.name_string,
-            "prefix_kv": [1, 1, 968, 256],
-            "current_k_bhsd": [1, 1, 50, 256],
-            "current_v_bshd": [1, 50, 1, 256],
-            "packed_kv": [1, 1, 1018, 256],
-            "dtype": "bf16",
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,100 +148,6 @@ class KvPackPayload:
 
 
 @dataclass(frozen=True, slots=True)
-class KvPackValidationReceipt:
-    problem: KvPackProblem
-    implementation_sha256: str
-    implementation_bytes: int
-    cuda_compiler_version: int
-    cuda_runtime_version: int
-    cuda_driver_version: int
-    normal_launches: int
-    normal_repeat_bit_exact: bool
-    capture_replay_bit_exact: bool
-    capture_matches_normal: bool
-    full_outputs_bit_exact: bool
-    racecheck_hazards: int
-    latency_ms: float
-    contains_ptx: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.problem, KvPackProblem):
-            raise ValidationError("KV pack receipt problem is invalid")
-        _digest(self.implementation_sha256, "implementation SHA-256")
-        for value, label in (
-            (self.implementation_bytes, "implementation bytes"),
-            (self.cuda_compiler_version, "CUDA compiler version"),
-            (self.cuda_runtime_version, "CUDA runtime version"),
-            (self.cuda_driver_version, "CUDA driver version"),
-        ):
-            _positive(value, label)
-        if self.normal_launches < 2:
-            raise ValidationError("KV pack receipt requires two normal launches")
-        for value, label in (
-            (self.normal_repeat_bit_exact, "normal repeat"),
-            (self.capture_replay_bit_exact, "capture replay"),
-            (self.capture_matches_normal, "capture/normal equality"),
-            (self.full_outputs_bit_exact, "bit-exact full outputs"),
-        ):
-            if value is not True:
-                raise ValidationError(f"KV pack receipt requires {label}")
-        if self.racecheck_hazards != 0:
-            raise ValidationError("KV pack receipt requires zero racecheck hazards")
-        if not math.isfinite(self.latency_ms) or self.latency_ms <= 0:
-            raise ValidationError("KV pack receipt latency must be finite and positive")
-        if self.contains_ptx is not False:
-            raise ValidationError("KV pack implementation must not contain PTX")
-
-    @property
-    def digest(self) -> str:
-        return hashlib.sha256(_canonical_json(self.to_dict()).encode()).hexdigest()
-
-    def capability_for(self, item: InventoryOp) -> ProviderCapability:
-        problem = KvPackProblem.from_inventory(item, target_arch=self.problem.target_arch)
-        if problem != self.problem:
-            raise ValidationError("KV pack receipt does not cover this problem")
-        return ProviderCapability.exact_for(
-            item,
-            provider_id=KV_PACK_PROVIDER_ID,
-            abi_major=KV_PACK_PROVIDER_ABI_MAJOR,
-            abi_minor=KV_PACK_PROVIDER_ABI_MINOR,
-            provider_version=(
-                f"{KV_PACK_PROVIDER_VERSION};cuda-runtime={self.cuda_runtime_version};"
-                f"driver={self.cuda_driver_version}"
-            ),
-            implementation_id=KV_PACK_IMPLEMENTATION,
-            implementation_digest=self.implementation_sha256,
-            target_arch=self.problem.target_arch,
-            supports_capture=True,
-            workspace_bytes=0,
-        )
-
-    def payload(self) -> KvPackPayload:
-        return KvPackPayload(
-            self.problem, self.implementation_bytes, self.implementation_sha256
-        )
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema": KV_PACK_RECEIPT_SCHEMA,
-            "problem": self.problem.to_dict(),
-            "implementation_sha256": self.implementation_sha256,
-            "implementation_bytes": self.implementation_bytes,
-            "cuda_compiler_version": self.cuda_compiler_version,
-            "cuda_runtime_version": self.cuda_runtime_version,
-            "cuda_driver_version": self.cuda_driver_version,
-            "normal_launches": self.normal_launches,
-            "normal_repeat_bit_exact": self.normal_repeat_bit_exact,
-            "capture_replay_bit_exact": self.capture_replay_bit_exact,
-            "capture_matches_normal": self.capture_matches_normal,
-            "full_outputs_bit_exact": self.full_outputs_bit_exact,
-            "racecheck_hazards": self.racecheck_hazards,
-            "latency_ms": self.latency_ms,
-            "contains_ptx": self.contains_ptx,
-        }
-
-
-@dataclass(frozen=True, slots=True)
 class KvPackLoweredCommand:
     execution_index: int
     site: str
@@ -321,14 +211,14 @@ class KvPackPartialLowering:
 
 def make_kv_pack_capabilities(
     inventory: LoweringInventory,
-    receipt: KvPackValidationReceipt,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> tuple[ProviderCapability, ...]:
-    if not (isinstance(receipt, KvPackValidationReceipt) or is_build_binding(receipt, KvPackProblem)):
-        raise ValidationError("KV pack receipt is invalid")
-    if receipt.problem.target_arch != target_arch:
-        raise ValidationError("KV pack receipt target differs from capability target")
+    if not is_build_binding(binding, KvPackProblem):
+        raise ValidationError("KV pack binding is invalid")
+    if binding.problem.target_arch != target_arch:
+        raise ValidationError("KV pack binding target differs from capability target")
     capabilities: dict[str, ProviderCapability] = {}
     for item in inventory.ops:
         if item.opcode != "concat":
@@ -337,10 +227,10 @@ def make_kv_pack_capabilities(
             KvPackProblem.from_inventory(item, target_arch=target_arch)
         except ValidationError:
             continue
-        capability = receipt.capability_for(item)
+        capability = binding.capability_for(item)
         capabilities.setdefault(capability.digest, capability)
     if not capabilities:
-        raise ValidationError("KV pack receipt matched no inventory anchor")
+        raise ValidationError("KV pack binding matched no inventory anchor")
     return tuple(sorted(capabilities.values(), key=lambda item: item.digest))
 
 
@@ -348,7 +238,7 @@ def lower_kv_pack_commands(
     schedule: ExecutionSchedule,
     inventory: LoweringInventory,
     memory_plan: MemoryPlan,
-    receipt: KvPackValidationReceipt,
+    binding: BuildBinding,
     *,
     target_arch: CudaArch,
 ) -> KvPackPartialLowering:
@@ -366,7 +256,7 @@ def lower_kv_pack_commands(
         raise ValidationError("KV pack memory plan has incomplete value coverage")
 
     capabilities = make_kv_pack_capabilities(
-        inventory, receipt, target_arch=target_arch
+        inventory, binding, target_arch=target_arch
     )
     inventory_by_site = {item.site_id: item for item in inventory.ops}
     ops_by_index = {item.execution_index: item for item in schedule.ops}
@@ -396,7 +286,7 @@ def lower_kv_pack_commands(
             or schedule.values[concat.outputs[0]].type != _PACKED
         ):
             raise ValidationError("KV pack concat scheduled types are invalid")
-        return prefix_id, current_id, receipt.capability_for(item)
+        return prefix_id, current_id, binding.capability_for(item)
 
     commands: list[KvPackLoweredCommand] = []
     fused: set[int] = set()
@@ -503,7 +393,7 @@ def lower_kv_pack_commands(
                         CommandOperand(key_concat.outputs[0], OperandAccess.WRITE),
                         CommandOperand(value_concat.outputs[0], OperandAccess.WRITE),
                     ),
-                    payload=receipt.payload().to_bytes(),
+                    payload=binding.payload().to_bytes(),
                     capture_safe=capability.supports_capture,
                 ),
             )

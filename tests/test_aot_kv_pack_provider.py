@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import dataclasses
 import unittest
 
 from aginfer.errors import FormatError, ValidationError
@@ -26,11 +25,11 @@ from aginfer.providers import (
     KV_PACK_PAYLOAD,
     KvPackPayload,
     KvPackProblem,
-    KvPackValidationReceipt,
     dump_kv_pack_partial_lowering,
     lower_kv_pack_commands,
     make_kv_pack_capabilities,
 )
+from aginfer.providers.build_binding import BuildBinding
 from aginfer.schema import CudaArch
 
 
@@ -124,23 +123,9 @@ def _program(*, expose_intermediate: bool = False) -> Program:
     )
 
 
-def _receipt() -> KvPackValidationReceipt:
-    return KvPackValidationReceipt(
-        KvPackProblem(CudaArch.SM120),
-        IMPLEMENTATION_DIGEST,
-        128_000,
-        12_080,
-        12_080,
-        13_000,
-        2,
-        True,
-        True,
-        True,
-        True,
-        0,
-        0.01,
-        False,
-    )
+def _binding() -> BuildBinding:
+    problem = KvPackProblem(CudaArch.SM120)
+    return BuildBinding((problem,), (KvPackPayload(problem, 128_000, IMPLEMENTATION_DIGEST),))
 
 
 class AotKvPackProviderTests(unittest.TestCase):
@@ -158,33 +143,18 @@ class AotKvPackProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(FormatError, "fixed size"):
             KvPackPayload.from_bytes(encoded[:-1])
 
-    def test_receipt_requires_bit_exact_capture_racecheck_and_no_ptx(self) -> None:
-        receipt = _receipt()
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("full_outputs_bit_exact", False, "full outputs"),
-            ("racecheck_hazards", 1, "zero racecheck"),
-            ("latency_ms", 0.0, "finite and positive"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(
-                ValidationError, message
-            ):
-                dataclasses.replace(receipt, **{field: value})
-
     def test_region_lowering_pairs_kv_and_elides_singleton_v_transpose(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory = build_memory_plan(schedule)
-        receipt = _receipt()
+        binding = _binding()
         capabilities = make_kv_pack_capabilities(
-            inventory, receipt, target_arch=CudaArch.SM120
+            inventory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(capabilities), 1)
         lowering = lower_kv_pack_commands(
-            schedule, inventory, memory, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(len(lowering.commands), 1)
         self.assertEqual(len(lowering.fused_execution_indices), 2)
@@ -202,7 +172,7 @@ class AotKvPackProviderTests(unittest.TestCase):
             ),
         )
         again = lower_kv_pack_commands(
-            schedule, inventory, memory, receipt, target_arch=CudaArch.SM120
+            schedule, inventory, memory, binding, target_arch=CudaArch.SM120
         )
         self.assertEqual(
             dump_kv_pack_partial_lowering(lowering),
@@ -216,7 +186,7 @@ class AotKvPackProviderTests(unittest.TestCase):
         memory = build_memory_plan(schedule)
         with self.assertRaisesRegex(ValidationError, "public output"):
             lower_kv_pack_commands(
-                schedule, inventory, memory, _receipt(), target_arch=CudaArch.SM120
+                schedule, inventory, memory, _binding(), target_arch=CudaArch.SM120
             )
         anchor = next(item for item in inventory.ops if item.opcode == "concat")
         with self.assertRaisesRegex(ValidationError, "delivered AOT architecture"):
