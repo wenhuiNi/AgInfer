@@ -1,6 +1,6 @@
 # Exact time sinusoidal-embedding AOT command
 
-AgInfer provides one fail-closed SM120 command for the fixed PI0.5/OpenPI
+AgInfer provides one fail-closed SM89 command for the fixed PI0.5/OpenPI
 sinusoidal boundary
 
 ```text

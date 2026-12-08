@@ -13,7 +13,7 @@ weight        [2048]           row-major F32 CUDA
 
 both variants
 epsilon       1e-6
-target        SM120
+target        SM89
 ```
 
 Both variants implement `x * rsqrt(mean(x * x) + epsilon) * weight` with F32

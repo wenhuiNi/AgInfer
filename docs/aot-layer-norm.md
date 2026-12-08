@@ -7,7 +7,7 @@ problem:
 input/output  [1, 256, 1152]  row-major F32 CUDA
 weight/bias   [1152]          row-major F32 CUDA
 epsilon       1e-6
-target        SM120
+target        SM89
 ```
 
 `kernels/layer_norm.cu` exports `aginfer_layer_norm_f32_1152`. One 256-thread

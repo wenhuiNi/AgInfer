@@ -3,8 +3,6 @@ project(AgInfer VERSION 0.1.0 LANGUAGES C CXX)
 
 option(AGINFER_ENABLE_CUDA
        "Build the CUDA providers and target-architecture AOT kernels" ON)
-option(AGINFER_ENABLE_FLASHINFER_ATTENTION
-       "Build the pinned FlashInfer attention provider when targeting SM120" ON)
 option(AGINFER_BUILD_COMPILER_TOOLS "Build offline CUDA compiler selection tools" ON)
 option(AGINFER_ENABLE_EXPERIMENTAL_FP8
        "Build prepared SM120 block128 FP8 components (not an AIM precision mode)" OFF)
@@ -30,7 +28,6 @@ add_library(aginfer_runtime STATIC
   cpp/cuda_driver.cc
   cpp/executable_plan.cc
   cpp/executable_session.cc
-  cpp/flashinfer_attention_payload.cc
   cpp/kv_pack_payload.cc
   cpp/patch_projection_payload.cc
   cpp/projection_split_payload.cc
@@ -62,8 +59,9 @@ set_property(TARGET aginfer_runtime PROPERTY POSITION_INDEPENDENT_CODE ON)
 if(AGINFER_ENABLE_CUDA)
   target_compile_definitions(aginfer_runtime PRIVATE AGINFER_HAS_CUDA_PROVIDERS=1)
   find_package(CUDAToolkit REQUIRED)
-  if(NOT AGINFER_CUDA_ARCH MATCHES "^(89|110|120)$")
-    message(FATAL_ERROR "AGINFER_CUDA_ARCH must be one of 89, 110, or 120")
+  # The retained block128 FP8 experiment is the only remaining SM120 build.
+  if(NOT AGINFER_CUDA_ARCH STREQUAL "89" AND NOT AGINFER_ENABLE_EXPERIMENTAL_FP8)
+    message(FATAL_ERROR "AGINFER_CUDA_ARCH must be 89, not ${AGINFER_CUDA_ARCH}")
   endif()
   target_sources(aginfer_runtime PRIVATE
     cpp/cuda_kernel_payload.cc
@@ -129,41 +127,6 @@ if(AGINFER_ENABLE_CUDA)
     target_compile_features(aginfer_cublaslt_select PRIVATE cxx_std_17)
     target_compile_options(aginfer_cublaslt_select PRIVATE -Wall -Wextra -Wpedantic)
     target_link_libraries(aginfer_cublaslt_select PRIVATE CUDA::cublasLt CUDA::cudart)
-  endif()
-
-  if(AGINFER_ENABLE_FLASHINFER_ATTENTION)
-    if(NOT AGINFER_CUDA_ARCH STREQUAL "120")
-      message(STATUS
-              "FlashInfer attention is currently delivered only for exact SM120")
-    else()
-      set(AGINFER_FLASHINFER_ROOT
-          ${CMAKE_CURRENT_SOURCE_DIR}/third_party/flashinfer)
-      set(AGINFER_CCCL_ROOT
-          ${AGINFER_FLASHINFER_ROOT}/3rdparty/cccl)
-      if(NOT EXISTS ${AGINFER_FLASHINFER_ROOT}/include/flashinfer/attention/prefill.cuh
-         OR NOT EXISTS ${AGINFER_CCCL_ROOT}/libcudacxx/include/cuda/cmath)
-        message(FATAL_ERROR
-          "FlashInfer attention requires the pinned submodules; run: "
-          "git submodule update --init third_party/flashinfer && "
-          "git -C third_party/flashinfer submodule update --init 3rdparty/cccl")
-      endif()
-      enable_language(CUDA)
-      target_compile_definitions(aginfer_runtime PRIVATE AGINFER_HAS_FLASHINFER=1)
-      target_sources(aginfer_runtime PRIVATE
-        cpp/providers/flashinfer_attention.cu)
-      target_include_directories(aginfer_runtime PRIVATE
-        ${AGINFER_CCCL_ROOT}/libcudacxx/include
-        ${AGINFER_CCCL_ROOT}/cub
-        ${AGINFER_CCCL_ROOT}/thrust
-        ${AGINFER_FLASHINFER_ROOT}/include)
-      # SM120a is an architecture-accelerated target and must be real SASS only.
-      # Disable CMake's virtual-code pair and provide the exact nvcc target.
-      set_property(TARGET aginfer_runtime PROPERTY CUDA_ARCHITECTURES OFF)
-      set_property(TARGET aginfer_runtime PROPERTY CUDA_STANDARD 17)
-      set_property(TARGET aginfer_runtime PROPERTY CUDA_STANDARD_REQUIRED ON)
-      target_compile_options(aginfer_runtime PRIVATE
-        $<$<COMPILE_LANGUAGE:CUDA>:--generate-code=arch=compute_120a,code=sm_120a>)
-    endif()
   endif()
 
   set(AGINFER_AOT_CUBIN
@@ -553,50 +516,6 @@ if(BUILD_TESTING)
   add_dependencies(cublaslt_payload_test cublaslt_payload_fixture)
   add_test(NAME cublaslt_payload_test COMMAND cublaslt_payload_test
            ${CMAKE_CURRENT_BINARY_DIR}/cublaslt-linear.bin)
-
-  add_custom_command(
-    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/flashinfer-attention.bin
-    COMMAND ${CMAKE_COMMAND} -E env PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src
-            ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/tests/make_flashinfer_attention_payload_fixture.py
-            ${CMAKE_CURRENT_BINARY_DIR}/flashinfer-attention.bin
-    DEPENDS tests/make_flashinfer_attention_payload_fixture.py
-            src/aginfer/providers/flashinfer_attention.py src/aginfer/schema.py
-    VERBATIM)
-  add_custom_target(flashinfer_attention_payload_fixture
-                    DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/flashinfer-attention.bin)
-  add_executable(flashinfer_attention_payload_test
-                 tests/flashinfer_attention_payload_test.cc)
-  target_compile_features(flashinfer_attention_payload_test PRIVATE cxx_std_20)
-  target_include_directories(flashinfer_attention_payload_test PRIVATE cpp)
-  target_link_libraries(flashinfer_attention_payload_test PRIVATE aginfer_runtime)
-  add_dependencies(flashinfer_attention_payload_test
-                   flashinfer_attention_payload_fixture)
-  add_test(NAME flashinfer_attention_payload_test
-           COMMAND flashinfer_attention_payload_test
-                   ${CMAKE_CURRENT_BINARY_DIR}/flashinfer-attention.bin)
-
-  add_custom_command(
-    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/flashinfer-prefix-attention.bin
-    COMMAND ${CMAKE_COMMAND} -E env PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/src
-            ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/tests/make_flashinfer_prefix_attention_payload_fixture.py
-            ${CMAKE_CURRENT_BINARY_DIR}/flashinfer-prefix-attention.bin
-    DEPENDS tests/make_flashinfer_prefix_attention_payload_fixture.py
-            src/aginfer/providers/flashinfer_attention.py src/aginfer/schema.py
-    VERBATIM)
-  add_custom_target(flashinfer_prefix_attention_payload_fixture
-                    DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/flashinfer-prefix-attention.bin)
-  add_executable(flashinfer_prefix_attention_payload_test
-                 tests/flashinfer_prefix_attention_payload_test.cc)
-  target_compile_features(flashinfer_prefix_attention_payload_test PRIVATE cxx_std_20)
-  target_include_directories(flashinfer_prefix_attention_payload_test PRIVATE cpp)
-  target_link_libraries(flashinfer_prefix_attention_payload_test PRIVATE aginfer_runtime)
-  add_dependencies(flashinfer_prefix_attention_payload_test
-                   flashinfer_prefix_attention_payload_fixture)
-  add_test(NAME flashinfer_prefix_attention_payload_test
-           COMMAND flashinfer_prefix_attention_payload_test
-                   ${CMAKE_CURRENT_BINARY_DIR}/flashinfer-prefix-attention.bin)
 
   add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/adaptive-rms-norm.bin

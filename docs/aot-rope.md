@@ -12,7 +12,7 @@ heads          8 or 1
 theta          10000
 frequency      BF16
 pairing        split-half
-target         SM120
+target         SM89
 ```
 
 Each command fuses the exclusive input BSHD-to-BHSD transpose with RoPE. The

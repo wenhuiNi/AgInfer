@@ -106,11 +106,9 @@ def lower_native_program(program, cubin: bytes, algorithms: FixedAlgorithms, *, 
     rope = tuple(binding(p.RopeProblem(arch, variant), p.RopePayload) for variant in p.RopeVariant)
     patch_problem = p.PatchProjectionProblem(arch)
     patch = BuildBinding((patch_problem,), (p.PatchProjectionPayload(patch_problem, len(cubin), digest, algorithms.patch),), 4)
-    # Reuse the existing shape/dataflow matchers. Their boundary contracts are
-    # shared by FlashInfer and materialized forms; no old provider plan is made.
     attention = (
-        (p.FlashInferAttentionProblem(arch), p.lower_flashinfer_attention_commands),
-        (p.FlashInferPrefixAttentionProblem(arch), p.lower_flashinfer_prefix_attention_commands),
+        (p.DenoiseAttentionProblem(arch), p.lower_denoise_attention_commands),
+        (p.PrefixAttentionProblem(arch), p.lower_prefix_attention_commands),
         (p.VisionAttentionProblem(arch), p.lower_vision_attention_commands),
     )
 

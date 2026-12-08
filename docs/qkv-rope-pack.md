@@ -1,6 +1,6 @@
 # Packed QKV, RoPE and KV layout fusion
 
-The native compiler joins four existing commands into one SM120 AOT launch:
+The native compiler joins four existing commands into one SM89 AOT launch:
 packed projection split, query RoPE, key RoPE, and attention KV packing. This is
 a physical layout fusion, not a new precision policy or an attention algorithm.
 It runs automatically when those exact forms are connected; other shapes and
@@ -49,7 +49,7 @@ command-driven liveness pass. Capability registration remains a candidate, not a
 manufactured numerical or capture receipt.
 
 C++ Prepare validates the exact operand count, four-read/three-write access,
-byte spans, 16-byte alignment, output overlaps, SM120 and CUBIN identity. Read-only
+byte spans, 16-byte alignment, output overlaps, SM89 and CUBIN identity. Read-only
 aliases remain valid, matching the original KV pack contract. Old split
 payloads and symbols remain supported. Runtime support for the new magic is
 required to load a newly fused AIM; older runtimes must refuse it.

@@ -31,7 +31,6 @@ def decode_command_payload(command):
             p.AdaptiveRmsNormPayload, p.KvPackPayload, p.PrefixKvStorePayload,
             p.PrefixInputPayload, p.SuffixMetadataPayload, p.TimeEmbeddingPayload,
             p.ActionSlicePayload, p.VisionAttentionPayload, ProjectionSplitPayload, QkvRopePackPayload, StateUpdatePayload, GeluMulPayload, RoundedMulAddPayload, CompactGatePayload),
-        3: (p.FlashInferAttentionPayload, p.FlashInferPrefixAttentionPayload),
         4: (p.PatchProjectionPayload,),
         5: (RoundedAttentionPayload,),
         6: (Fp8Payload,),
@@ -45,8 +44,7 @@ def decode_command_payload(command):
     if len(matches) != 1:
         raise ValidationError("unknown, malformed or ambiguous provider payload")
     payload = matches[0]
-    attention = isinstance(payload, (p.VisionAttentionPayload, p.FlashInferAttentionPayload,
-        p.FlashInferPrefixAttentionPayload, RoundedAttentionPayload))
+    attention = isinstance(payload, (p.VisionAttentionPayload, RoundedAttentionPayload))
     expected_tag = CommandTag.ATTENTION if attention else CommandTag.CUBLASLT_MATMUL if command.provider_id in (1, 4) else CommandTag.CUDA_KERNEL
     if command.tag != expected_tag or (command.abi_major, command.abi_minor) != (1, 0):
         raise ValidationError("command provider ABI/tag differs from executable form")

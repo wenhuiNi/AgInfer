@@ -18,7 +18,7 @@ from aginfer.lowering import build_execution_schedule, build_lowering_inventory,
 from aginfer.lowering.command import CommandTag
 from aginfer.providers import LayerNormPayload, LayerNormProblem, lower_layer_norm_commands
 from aginfer.providers.build_binding import BuildBinding
-from aginfer.providers.flashinfer_attention import FlashInferAttentionProblem, FlashInferPrefixAttentionProblem
+from aginfer.providers.attention_region import DenoiseAttentionProblem, PrefixAttentionProblem
 from aginfer.providers.rounded_attention import RoundedAttentionPayload
 from aginfer.schema import CudaArch
 from tests.test_aot_layer_norm_provider import _program, _receipt
@@ -84,9 +84,9 @@ class CandidateCompilerTests(unittest.TestCase):
 
     def test_attention_variant_cannot_claim_another_boundary(self):
         payload = RoundedAttentionPayload(CudaArch.SM120, 1, 64000, "6" * 64)
-        BuildBinding((FlashInferAttentionProblem(CudaArch.SM120),), (payload,), 5)
+        BuildBinding((DenoiseAttentionProblem(CudaArch.SM120),), (payload,), 5)
         with self.assertRaisesRegex(ValidationError, "boundary"):
-            BuildBinding((FlashInferPrefixAttentionProblem(CudaArch.SM120),), (payload,), 5)
+            BuildBinding((PrefixAttentionProblem(CudaArch.SM120),), (payload,), 5)
 
     def test_payload_verifier_rejects_tag_abi_workspace_and_unknown_provider(self):
         command = self.command()

@@ -1,6 +1,6 @@
 # Exact adaptive RMSNorm AOT command
 
-AgInfer provides one fail-closed SM120 command for the recurring adaptive
+AgInfer provides one fail-closed SM89 command for the recurring adaptive
 normalization region
 
 ```text

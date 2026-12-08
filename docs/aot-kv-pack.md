@@ -1,6 +1,6 @@
 # Exact denoise KV-pack AOT command
 
-AgInfer provides one fail-closed SM120 command for the PI0.5-style denoise
+AgInfer provides one fail-closed SM89 command for the PI0.5-style denoise
 attention boundary
 
 ```text
@@ -14,8 +14,7 @@ launch. Because this exact variant has one KV head, current V in BSHD and BHSD
 order has identical physical bytes; the command therefore absorbs the
 singleton transpose without moving those bytes separately. It replaces two
 exclusive concat operations and that transpose. The packed tensors remain the
-ordinary contiguous inputs of the separately delivered FlashInfer attention
-command.
+ordinary contiguous inputs of the separate attention command.
 
 The structural lowerer anchors on the two exact concat signatures and verifies
 the adjacent GQA attention boundary, same invocation, state-backed prefix
@@ -32,10 +31,7 @@ misaligned, short, or partially overlapping bindings. `Execute` resolves to
 `aginfer_kv_pack_bf16_h1_s968_s50_d256`; it performs one launch and does not
 allocate, load a module, synchronize, select a tactic, or invoke a fallback.
 
-Pinned FlashInfer's paged-prefill API can represent a custom mask, but it
-requires one paged backing buffer plus planning metadata and does not consume
-the existing prefix/current K/V pointer segments directly. The first tensor-only
-BF16 E2 baseline therefore uses this explicit, observable pack command. Direct
+The first tensor-only BF16 E2 baseline uses this explicit, observable pack command. Direct
 provider-managed placement into persistent contiguous KV storage is a later
 post-E2 optimization; it must not be introduced as hidden runtime state.
 

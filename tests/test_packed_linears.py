@@ -17,8 +17,8 @@ from tests.test_call_interleave import fixture
 
 def linear(m=256,n=1152,k=4304,dtype=CublasLtDType.F32):
     f32=dtype==CublasLtDType.F32
-    algo=CublasLtAlgorithm(21,20 if f32 else 11,9 if f32 else 1,1 if f32 else 0,0,0,9 if f32 else 20,0,0)
-    return CublasLtLinearPayload(CublasLtLinearProblem(CudaArch.SM120,dtype,m,n,k),120803,
+    algo=CublasLtAlgorithm(21,20 if f32 else 11,7 if f32 else 1,1 if f32 else 0,0,0,9 if f32 else 20,0,0)
+    return CublasLtLinearPayload(CublasLtLinearProblem(CudaArch.SM89,dtype,m,n,k),120805,
         algo,72*(m//256) if f32 else 0,256,256,256,256,256,2 if f32 else 1)
 
 
@@ -29,19 +29,9 @@ def lowered_fixture(**kwargs):
     return s,m,ps
 
 
-def attention_output_linear():
-    return replace(linear(), problem=replace(linear().problem,k=1152),
-                   algorithm=CublasLtAlgorithm(21,17,4,1,0,0,9,0,0),workspace_bytes=144)
-
-
-def sm89_linear(k,algo,workspace=0,*,m=256,n=1152,dtype=CublasLtDType.F32):
-    return CublasLtLinearPayload(CublasLtLinearProblem(CudaArch.SM89,dtype,m,n,k),
-        120805,algo,workspace,256,256,256,256,256,2 if dtype==CublasLtDType.F32 else 1)
-
-
 # Original M256 algorithms of the SM89 baseline (vision down, attention output).
-SM89_DOWN=sm89_linear(4304,CublasLtAlgorithm(21,20,7,1,0,0,9,0,0),72)
-SM89_ATTENTION_OUTPUT=sm89_linear(1152,CublasLtAlgorithm(21,15,1,0,0,0,12,0,0))
+DOWN=linear()
+ATTENTION_OUTPUT=replace(linear(k=1152),algorithm=CublasLtAlgorithm(21,15,1,0,0,0,12,0,0),workspace_bytes=0)
 
 
 def merge_rows(p,batch):
@@ -49,29 +39,11 @@ def merge_rows(p,batch):
 
 
 class PackedLinearTests(unittest.TestCase):
-    def test_published_vision_selection_preserves_exact_compute_and_shapes(self):
-        data=json.loads((Path(__file__).resolve().parents[1]/'examples/pi05-vision-packed-linears.json').read_text())
-        selected=read_packed_algorithms(data)
-        # Only down has a positive paired model result. The faster standalone
-        # attention-output shape is deliberately absent from the recipe.
-        self.assertEqual(len(selected),1)
-        for p,original in zip(selected,(linear(),)):
-            self.assertEqual(p.batch,3)
-            self.assertEqual(p.problem,replace(original.problem,m=768))
-            self.assertEqual(p.linear,replace(original,problem=p.problem,workspace_bytes=original.workspace_bytes*3))
-        direct=json.loads((Path(__file__).resolve().parents[1]/'examples/pi05-vision-direct-rows.json').read_text())
-        self.assertEqual(read_packed_algorithms(direct),tuple(replace(p,direct_io=True) for p in selected))
-        combined=json.loads((Path(__file__).resolve().parents[1]/'examples/pi05-vision-direct-down-attn.json').read_text())
-        attn=attention_output_linear()
-        attn=replace(attn,problem=replace(attn.problem,m=768),workspace_bytes=432)
-        self.assertEqual(read_packed_algorithms(combined),
-            (replace(selected[0],direct_io=True),PackedLinearPayload(3,attn,True)))
-
     def test_sm89_direct_selection_keeps_sm89_original_algorithms(self):
         data=json.loads((Path(__file__).resolve().parents[1]/'examples/pi05-vision-direct-down-attn.sm89.json').read_text())
         # The M768 AlgoCheck workspaces (216 and 0 bytes) are three times the M256 ones.
         self.assertEqual(read_packed_algorithms(data),
-            tuple(PackedLinearPayload(3,merge_rows(p,3),True) for p in (SM89_DOWN,SM89_ATTENTION_OUTPUT)))
+            tuple(PackedLinearPayload(3,merge_rows(p,3),True) for p in (DOWN,ATTENTION_OUTPUT)))
 
     def test_wire_and_workspace(self):
         for batch in (2,3,8):
@@ -108,7 +80,7 @@ class PackedLinearTests(unittest.TestCase):
                 self.assertEqual(len(p.covered_execution_indices),count)
                 self.assertEqual(decode_command_payload(p.command),selected)
             planned=replan_memory_for_commands(s,m,packed)
-            stream=assemble_command_stream(s,planned,packed,target_arch=CudaArch.SM120)
+            stream=assemble_command_stream(s,planned,packed,target_arch=CudaArch.SM89)
             self.assertEqual(stream.workspace_bytes,selected.workspace_bytes)
             self.assertEqual(stream.commands[0],fused[0].command)
             self.assertEqual(stream.commands[-1],fused[-1].command)
@@ -144,9 +116,9 @@ class PackedLinearTests(unittest.TestCase):
 if __name__=='__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--fixtures':
         root=Path(sys.argv[2]);root.mkdir(exist_ok=True)
-        bf16=sm89_linear(1024,CublasLtAlgorithm(21,11,1,0,0,0,20,0,0),m=50,n=2560,dtype=CublasLtDType.BF16)
-        for name,batch,p in (('f32x2',2,SM89_DOWN),('f32x3',3,SM89_DOWN),('f32x8',8,SM89_DOWN),
-                            ('f32attnx3',3,SM89_ATTENTION_OUTPUT),('bf16x2',2,bf16)):
+        for name,batch,p in (('f32x2',2,DOWN),('f32x3',3,DOWN),('f32x8',8,DOWN),
+                            ('f32attnx3',3,ATTENTION_OUTPUT),
+                            ('bf16x2',2,linear(50,2560,1024,CublasLtDType.BF16))):
             merged=merge_rows(p,batch)
             (root/(name+'.original.bin')).write_bytes(p.to_bytes())
             (root/(name+'.packed.bin')).write_bytes(PackedLinearPayload(batch,merged).to_bytes())

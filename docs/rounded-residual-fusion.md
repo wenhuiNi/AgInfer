@@ -12,7 +12,7 @@ one addition consumer. Shared/exported products, broadcasting and F32 are not
 fused. It respects regions already claimed by normalization/GELU fusion and
 claims a shared addition only once. Existing topological scheduling and liveness
 remove the product buffer. Read inputs may alias; the distinct output cannot
-overlap any input. Payload `AIMAD1` binds SM120, numel, module bytes and digest.
+overlap any input. Payload `AIMAD1` binds SM89, numel, module bytes and digest.
 
 The flag is compile-only: ProgramIR, weights, GEMM problems and algorithm
 selection do not change. The selected module must contain the new symbol;

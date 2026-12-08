@@ -31,9 +31,6 @@
 #include "providers/rounded_attention.h"
 #include "providers/aot_time_embedding.h"
 #include "providers/aot_action_slice.h"
-#ifdef AGINFER_HAS_FLASHINFER
-#include "providers/flashinfer_attention.h"
-#endif
 #endif
 
 namespace aginfer::internal {
@@ -120,17 +117,6 @@ Status PrepareProviderCommand(const CommandRecordView& record,
   if (record.provider_id == 5 && record.tag == CommandTag::kAttention)
     return PrepareRoundedAttention(payload,b,workspace,module,output);
   if (workspace.bytes != 0) return Refused("unexpected workspace for provider command");
-#ifdef AGINFER_HAS_FLASHINFER
-  if (record.provider_id == 3 && record.tag == CommandTag::kAttention) {
-    if (!Access(b, "rrrrw")) return Refused("FlashInfer operand contract mismatch");
-    auto holder = std::make_unique<Holder<FlashInferAttentionCommand>>();
-    auto status = FlashInferAttentionCommand::Prepare(payload.data(), payload.size(), module.arch,
-        {b[0].data,b[0].bytes,b[1].data,b[1].bytes,b[2].data,b[2].bytes,b[3].data,b[3].bytes,
-         b[4].data,b[4].bytes}, &holder->command);
-    if (status.ok()) *output = std::move(holder);
-    return status;
-  }
-#endif
   if (record.provider_id != 2 ||
       record.tag != (Magic(payload, "AIVAT1\0") ? CommandTag::kAttention : CommandTag::kCudaKernel))
     return Refused("no delivered provider for this command ID/tag");

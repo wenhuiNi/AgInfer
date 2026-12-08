@@ -27,7 +27,7 @@ candidate build manifest. Selection defaults to heuristic-first-reconstructable;
 projection fusion alone does not enable timing. The separate offline
 `select-algorithms --benchmark-small-gemm` policy can benchmark eligible shapes.
 
-The split payload is 128-byte little-endian `AIPSP1`, ABI 1.0, SM120, with rows,
+The split payload is 128-byte little-endian `AIPSP1`, ABI 1.0, SM89, with rows,
 three widths, exact CUBIN size/SHA-256, and zero reserved bytes. Prepare rejects
 short/misaligned/overlapping tensors and module mismatches. Execute launches one
 copy kernel on the caller stream. Candidate capture flags remain uncertified;

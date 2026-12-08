@@ -43,7 +43,7 @@ is not valid. Compute mode and library version must match the original form.
 The build receipt stores payloads and group count with `model_validation:
 "not_run"`; model evidence is separate.
 
-The envelope is SM89 or SM120, F32/BF16, batch 2..8, per-input M 1..2048, total M
+The envelope is SM89, F32/BF16, batch 2..8, per-input M 1..2048, total M
 at most 8192, N/K at most 32768, inner alignment at most 256 bytes, inner
 workspace at most 64 MiB and padded packed tensors at most 256 MiB. A shape
 inside those bounds still needs a valid exact cuBLASLt algorithm. This is not
@@ -95,130 +95,6 @@ accidentally adjacent buffers. The prepared direct Execute has no pack/unpack
 copies; only the fixed GEMM runs. No kernel arithmetic, weights or input profile
 changes are implied by this form. Model acceptance is recorded separately below.
 
-## First full-profile pi0.5 acceptance
-
-Only the 27 shared vision down groups were selected: three M256/N1152/K4304
-F32 linears become M768, retaining FAST_TF32 and original algorithm 21,
-tile 20, split-K 9, reduction 1, stage 9. This preserves the existing widened
-F32 vision path; it does not silently turn a BF16 path into F32. The new inner
-workspace is 216 bytes. Both arms retain all three 224-square cameras, prefix
-968, suffix 50 and ten denoising steps. Source program, weights, original fixed
-selection and AOT module identities are unchanged.
-
-| Metric | Baseline | Packed down |
-|---|---:|---:|
-| Commands / GEMM submissions per Enqueue | 2911 / 1171 | 2857 / 1117 |
-| CUDA Graph nodes | 4155 | 4209 |
-| Arena bytes | 112,230,400 | 122,224,640 |
-| Workspace bytes | 14,992,384 | 16,761,048 |
-| Graph-on pair A/B, ms | 49.816864 | 48.833889 |
-| Graph-on pair B/A, ms | 50.824577 | 48.882881 |
-
-One lightweight RTX 5090 AB/BA round used ten total Enqueues, including warm,
-changed-mask and restored-input checks. Mean latency decreased 2.91%; this is
-a short paired observation, not stable tail-latency or SOTA evidence. More
-Graph nodes are expected because packing adds copies despite fewer GEMMs.
-Original and changed-mask actions were bit-identical to baseline; repeat,
-restore and output-poison checks passed, fallback was zero. Original official
-action cosine/max/p99 remained 0.999996354354 / 0.003939121962 / 0.003015001118,
-passing unchanged gates of cosine >= .99999, max <= .006 and p99 <= .005.
-There is no new held-out or second-model certification. The form is opt-in;
-all other GEMM shapes remain unchanged.
-
-### Direct down acceptance
-
-The [direct down selection](../examples/pi05-vision-direct-rows.json) differs
-from the copy-based down selection only in the explicit minor-1 layout form.
-All 27 groups keep their identical inner algorithm. Serialized inspection
-confirmed contiguous input/output groups and nonoverlapping live arena ranges
-for 3786 values; all other command payloads and logical operands stayed fixed.
-
-| Metric | Copy-based down | Direct down |
-|---|---:|---:|
-| Commands / GEMMs per Enqueue | 2857 / 1117 | 2857 / 1117 |
-| Graph nodes | 4209 | 4047 |
-| Arena bytes | 122,224,640 | 135,446,528 |
-| Workspace bytes | 16,761,048 | 14,992,384 |
-| Graph-on A/B pair, ms | 44.379936 | 44.075840 |
-| Graph-on B/A pair, ms | 44.968895 | 44.126816 |
-
-This removes 162 D2D copies per Enqueue, totaling 452,542,464 copied bytes
-(twice that amount for logical reads plus writes). Union lifetime reservations
-increase total arena-plus-workspace by 11,453,224 bytes, about 10.92 MiB.
-Copy-free does not mean a smaller arena. The single short model AB/BA round
-improved mean latency from 44.674416 to 44.101328 ms, about **1.28%**.
-The prior experiment's different absolute latency is not an additional gain.
-Both arms used Graph on, all three cameras and the full original profile.
-Original and changed-mask outputs remained bit-identical; original official
-action metrics/gates above, repeat, restore and output-poison passed, with
-zero fallback and ten total Enqueues. No new held-out certification is claimed.
-
-The preceding eight-boundary Graph microcheck measured 90.386/90.482 versus
-81.930/82.008 microseconds, with 8 versus 2 nodes per boundary. This is a
-synthetic timing diagnostic, not model accuracy evidence. Ten public GPU
-cells (copy/direct across F32 batches 2/3/8, attention-output shape, BF16
-batch 2/M50) passed full-output, nonzero-bias and replay/change/restore gates.
-CPU wire tests also pass with CUDA disabled. The direct selection is explicit;
-the old copy-based recipe is retained for compatibility and comparison.
-
-The public [pi0.5 selection](../examples/pi05-vision-packed-linears.json)
-contains **only down**. Pass it as `--packed-linears
-examples/pi05-vision-packed-linears.json` alongside the accepted nonquantized
-F32-QKV compilation flags and original fixed-algorithm selection. It pins
-SM120/cuBLASLt 120803, not a portable library-independent tactic. Other
-library versions require fresh offline selection and numerical acceptance.
-
-### Copy-based attention output extension: not promoted
-
-The next isolated experiment added 27 three-input M256/N1152/K1152 attention
-output groups. It retained their original FAST_TF32 algorithm 21, tile 17,
-split-K 4, reduction 1, stage 9; M768 AlgoCheck required 432 bytes. Synthetic
-copy-inclusive Graph boundaries improved from 52.220/52.184 to 37.228/36.858
-microseconds. Source, weights, original selection and AOT module stayed fixed.
-
-Against down-only, the model changed from 2857 to 2803 commands, 1117 to 1063
-GEMMs per Enqueue, 4209 to 4263 Graph nodes and 122,224,640 to 121,356,288 arena
-bytes. Maximum workspace remained 16,761,048 bytes. Original/changed-mask
-actions were bit-identical, unchanged official gates passed, repeat/restore/
-poison passed and fallback remained zero.
-
-The single Graph-on AB/BA model round measured baseline/candidate
-48.902145/47.736607 ms and 47.941185/49.397793 ms. Mean latency was
-48.421665/48.567200 ms, about 0.30% slower, with opposing pair directions.
-**No model speedup is established**, despite the boundary win. The ten-Enqueue
-check was not rerun to seek a favorable result; this form is excluded from the
-public selection and does not replace the down-only baseline. The generic
-provider still supports an explicit validated selection of this shape. Its
-additional public GPU test pins full-output and state/replay correctness, not
-a performance guarantee.
-
-### Direct attention output extension
-
-After direct-down acceptance, a separate experiment added the 27 attention
-output groups in **direct** form. The new
-[combined direct selection](../examples/pi05-vision-direct-down-attn.json)
-keeps the exact two previously checked inner algorithms and neither quantizes
-nor batches up/projector/QKV. It does not rehabilitate the copy-based result:
-the layout/execution form has changed and received its own model check.
-
-Against direct-down, commands/GEMMs changed from 2857/1117 to 2803/1063,
-Graph nodes from 4047 to 3939, and arena from 135,446,528 to 126,943,232 bytes.
-Workspace stayed 14,992,384 bytes. The larger batched commands also change
-topological scheduling and arena reuse; the smaller arena is an observed
-plan result, not a universal property of direct layout. Source/weight/AOT
-module/original fixed-selection identities remained unchanged.
-
-One Graph-on AB/BA round measured direct-down/combined:
-43.862751/43.232834 ms and 43.859425/43.799297 ms. Means were
-43.861088/43.516066 ms, about **0.79%** lower. Both pairs improved, but the
-second margin was small; no stable percentile gain is established. Do not
-subtract absolute times from older runs. Original and changed-mask actions
-were bit-identical, original official gates and repeat/restore/poison passed,
-fallback was zero, and the candidate submitted 5×1063 GEMMs over five of the
-ten total Enqueues. Full profile and precision were unchanged; this adds no
-held-out or second-model certification. The preceding synthetic copy/direct
-Graph microcheck was 37.178/30.716 and 37.110/30.804 microseconds per boundary.
-
 Public tests cover Python packing/liveness/refusals and CPU wire parsing
 (including no-CUDA builds). GPU cases cover F32 batch 2/3/8 and BF16 batch 2
 with M50, nonzero bias, full bitwise output, captured replay, changed input,
@@ -227,15 +103,13 @@ calibration data. Heavy AIMs, real inputs and performance harnesses stay local.
 
 ## SM89 direct down + attention output acceptance
 
-The SM120 selections above cannot run on SM89 (cuBLASLt 120805). The
-[SM89 combined direct selection](../examples/pi05-vision-direct-down-attn.sm89.json)
-was rebuilt from the SM89 fixed selection, not from the SM120 payloads: each
-group keeps its **SM89** M256 algorithm and `--check-fixed` supplied the M768
-workspace. Down (N1152/K4304) keeps FAST_TF32 algorithm 21, tile 20, split-K 7,
+The [combined direct selection](../examples/pi05-vision-direct-down-attn.sm89.json)
+(cuBLASLt 120805) batches the 27 vision down and 27 attention-output groups.
+Each group keeps its original M256 algorithm and `--check-fixed` supplied the
+M768 workspace. Down (N1152/K4304) keeps FAST_TF32 algorithm 21, tile 20, split-K 7,
 reduction 1, stage 9 and needs 216 bytes (M256 needed 72). Attention output
 (N1152/K1152) keeps algorithm 21, tile 15, split-K 1, reduction 0, stage 12
-with zero workspace at both M. These differ from the SM120 algorithms; no
-SM120 tactic was carried over.
+with zero workspace at both M.
 
 Both arms used the same SM89 CUBIN, weights, original fixed selection, Graph
 on and the full three-camera profile; the candidate only adds

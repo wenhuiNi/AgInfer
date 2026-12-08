@@ -42,39 +42,37 @@ AgInfer 正在实现离线模型编译器和独立的 C++/CUDA Runtime。目标�
   split-half RoPE/denoise KV-pack/prefix KV-store/denoise metadata/prefix-input
   assembly/patchify CUBIN，
   并包含 native prepared command 与 exact cuBLASLt linear provider；
-- 面向 SM120、PI0.5 类 BF16 GQA denoise region 的 exact FlashInfer FA2 command，
-  直接消费 dense 2-D BOOL mask 并融合输出 BSHD；
-- 面向 SM120、PI0.5 类 BF16 GQA prefix region 的 exact FlashInfer FA2 command，
-  直接消费共享 1-D pad mask，保留 finite-mask fully-masked-row 语义，并融合四个
-  mask op 与输出 BSHD；
-- 面向 SM120、PI0.5 类 F32 vision-attention region 的自有 exact AOT command，
+- 面向 PI0.5 类 BF16 GQA denoise 与 prefix region 的 materialized
+  cuBLASLt/softmax/cuBLASLt attention command，融合 mask 构造与输出 BSHD，
+  并保留 finite-mask fully-masked-row 语义；
+- 面向 SM89、PI0.5 类 F32 vision-attention region 的自有 exact AOT command，
   融合输入/输出 transpose 与 scalar-mask broadcast；
-- 面向 SM120、F32 `[1,256,1152]` vision 边界的自有 exact affine LayerNorm
+- 面向 SM89、F32 `[1,256,1152]` vision 边界的自有 exact affine LayerNorm
   AOT command；
-- 面向 SM120、F32 `[1,50,1024]` 与 BF16 activation/F32 weight
+- 面向 SM89、F32 `[1,50,1024]` 与 BF16 activation/F32 weight
   `[1,968,2048]` 边界的自有 exact RMSNorm AOT command；
-- 面向 SM120、BF16 `[1,50,1024]` hidden 与 F32 `[1,3072]`
+- 面向 SM89、BF16 `[1,50,1024]` hidden 与 F32 `[1,3072]`
   scale/shift/gate modulation 的自有 exact fused adaptive RMSNorm command，
   用一次 launch替代独占的 cast/norm/slice/broadcast/pointwise链；
-- 面向 SM120 的 exact denoise KV-pack command，用一次 launch 拼接
+- 面向 SM89 的 exact denoise KV-pack command，用一次 launch 拼接
   prefix/current BF16 K/V，并吸收单 KV head 的 BSHD→BHSD V transpose；
-- 面向 SM120 的 exact prefix KV state-store command，用一次 launch写入两项
+- 面向 SM89 的 exact prefix KV state-store command，用一次 launch写入两项
   persistent state，并由内存规划把 singleton-axis row-major transpose证明为view；
-- 面向 SM120 的 exact denoise suffix-metadata command，用一次 launch扩展
+- 面向 SM89 的 exact denoise suffix-metadata command，用一次 launch扩展
   prefix pad mask并构造50项position ID，同时逐项保留mask中的空洞；
-- 面向 SM120 的 exact prefix-input command，用一次 launch完成语言 embedding
+- 面向 SM89 的 exact prefix-input command，用一次 launch完成语言 embedding
   gather/scale、三路投影图像拼接以及共享 pad mask/position ID 构造；
-- 面向 SM120 的 exact patch-projection command，将 AOT NCHW patchify 与锁定的
+- 面向 SM89 的 exact patch-projection command，将 AOT NCHW patchify 与锁定的
   cuBLASLt F32 projection组合，并直接写出NHWC；
-- 面向 SM120 的 exact F32 time sinusoidal-embedding command，用一次launch保留
+- 面向 SM89 的 exact F32 time sinusoidal-embedding command，用一次launch保留
   源模型的Float64周期与三角函数语义；
-- 面向 SM120 的 exact terminal F32 action-slice command，从每个32-wide row
+- 面向 SM89 的 exact terminal F32 action-slice command，从每个32-wide row
   复制 `[0,7)`，不把跨row非连续输出伪装成alias；
 - 将静态 BOOL/I32/F32/BF16 literal broadcast 确定性物化为经校验、按内容去重的
   constant blob，并对只插入 singleton 轴的 broadcast 做零拷贝内存规划；
-- 面向 SM120、sequence 968/50、heads 8/1 的自有 exact split-half BF16 RoPE
+- 面向 SM89、sequence 968/50、heads 8/1 的自有 exact split-half BF16 RoPE
   command，并融合各自独占的 BSHD→BHSD 输入 transpose；
-- 面向 SM120 三个已交付 BF16/F32 activation shape 的自有 exact tanh-GELU
+- 面向 SM89 三个已交付 BF16/F32 activation shape 的自有 exact tanh-GELU
   command，以及用于 `[1,1024]` 的 F32 SiLU command；
 - artifact 损坏、目标不匹配、tensor contract 和 launch plan 测试。
 
@@ -88,8 +86,8 @@ AgInfer 正在实现离线模型编译器和独立的 C++/CUDA Runtime。目标�
 [实验性 source contract](docs/source-contract.md)。
 首个仅覆盖 source 的 recipe 审计见
 [PI0.5 source inventory](docs/pi05-source-inventory.md)；这不代表端到端模型支持。
-当前三个 attention region 分别见
-[FlashInfer contract](docs/flashinfer-attention.md) 与
+当前 attention region 分别见
+[materialized attention contract](docs/rounded-bf16-attention.md) 与
 [自有 F32 vision-attention contract](docs/aot-vision-attention.md)。
 当前 normalization 边界见
 [自有 F32 LayerNorm contract](docs/aot-layer-norm.md) 与

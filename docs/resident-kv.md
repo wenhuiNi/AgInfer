@@ -26,7 +26,7 @@ The generic IR `state_update` has a CPU reference implementation. The initial
 native form pairs two contiguous BF16 segment writes with equal bounds into
 one vectorized copy kernel. Other ranks/sliced dimensions remain valid IR but
 require a delivered native form; they do not silently fall back. The payload
-is 128-byte little-endian `AISTU1`, ABI 1.0, with SM120, total/count/offset in
+is 128-byte little-endian `AISTU1`, ABI 1.0, with SM89, total/count/offset in
 elements, CUBIN size/SHA-256 and zero reserved bytes. Prepare checks vector
 alignment, ranges, access and source/destination or destination/destination
 overlap. Execute only launches the fixed kernel on the caller stream.

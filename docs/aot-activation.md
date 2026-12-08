@@ -4,10 +4,10 @@ The built-in AOT CUDA activation provider exposes four exact contiguous
 ProgramIR problems:
 
 ```text
-BF16  [1, 50, 4096]       approximate=tanh  SM120
-F32   [1, 256, 4304]      approximate=tanh  SM120
-BF16  [1, 968, 16384]     approximate=tanh  SM120
-F32   [1, 1024]           silu              SM120
+BF16  [1, 50, 4096]       approximate=tanh  SM89
+F32   [1, 256, 4304]      approximate=tanh  SM89
+BF16  [1, 968, 16384]     approximate=tanh  SM89
+F32   [1, 1024]           silu              SM89
 ```
 
 `kernels/activation.cu` computes

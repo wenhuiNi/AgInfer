@@ -1,6 +1,6 @@
 # Exact terminal action-slice AOT command
 
-AgInfer provides one fail-closed SM120 command for the tensor-only PI0.5 output
+AgInfer provides one fail-closed SM89 command for the tensor-only PI0.5 output
 boundary
 
 ```text

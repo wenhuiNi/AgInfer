@@ -18,7 +18,7 @@ then F32 addition -> BF16. Removing either conversion is a different numerical
 operation, not an accepted fusion. The norm reduction order is unchanged. The
 old norm and rounded-multiply-add symbols/payloads remain available to old AIMs.
 
-Both new payloads are 128 bytes, with distinct magic, ABI1.0, SM120, fixed numel
+Both new payloads are 128 bytes, with distinct magic, ABI1.0, SM89, fixed numel
 51200, exact module byte count/digest and zero reserved fields. They reuse the
 rounded-multiply-add wire field layout, not its kernel or operand contract.
 Norm binds hidden/modulation/output (`rrw`); residual binds activation/modulation/

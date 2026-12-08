@@ -33,10 +33,10 @@ class BuildBinding:
             if hasattr(payload, "problem") and payload.problem != problem:
                 raise ValidationError("candidate problem differs from payload")
             from .rounded_attention import RoundedAttentionPayload
-            from .flashinfer_attention import FlashInferAttentionProblem, FlashInferPrefixAttentionProblem
+            from .attention_region import DenoiseAttentionProblem, PrefixAttentionProblem
             from .aot_vision_attention import VisionAttentionProblem
             if isinstance(payload, RoundedAttentionPayload):
-                expected = {1: FlashInferAttentionProblem, 2: FlashInferPrefixAttentionProblem,
+                expected = {1: DenoiseAttentionProblem, 2: PrefixAttentionProblem,
                             3: VisionAttentionProblem, 4: VisionAttentionProblem}[payload.variant]
                 if self.provider_id != 5 or type(problem) is not expected or payload.target_arch != self.target_arch:
                     raise ValidationError("materialized attention boundary differs from executable form")

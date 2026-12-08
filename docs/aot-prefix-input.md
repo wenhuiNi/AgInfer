@@ -1,6 +1,6 @@
 # Exact prefix-input assembly AOT command
 
-AgInfer provides one fail-closed SM120 command for the fixed prefix assembly
+AgInfer provides one fail-closed SM89 command for the fixed prefix assembly
 boundary
 
 ```text

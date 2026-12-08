@@ -1,5 +1,8 @@
 # Experimental SM120 block128 FP8 components
 
+SM120 is no longer a deployment target. This is the only SM120 build still kept,
+as a reference until per-tensor FP8 for SM89 replaces it.
+
 This is a native C++/CUDA component with an **experimental AIM provider, not a
 validated pi0.5 precision policy**. Enabling its build does not change existing inference.
 It does not depend on FlashRT, Python, PyTorch, JIT, or a runtime autotuner.

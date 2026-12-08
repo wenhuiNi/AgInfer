@@ -1,6 +1,6 @@
 # Exact prefix KV state-store AOT command
 
-AgInfer provides one fail-closed SM120 command for the prefix cache-write
+AgInfer provides one fail-closed SM89 command for the prefix cache-write
 boundary
 
 ```text

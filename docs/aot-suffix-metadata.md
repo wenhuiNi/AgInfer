@@ -1,6 +1,6 @@
 # Exact denoise suffix-metadata AOT command
 
-AgInfer provides one fail-closed SM120 command for the denoise metadata
+AgInfer provides one fail-closed SM89 command for the denoise metadata
 boundary
 
 ```text

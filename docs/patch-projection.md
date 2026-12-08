@@ -1,6 +1,6 @@
 # Exact patch-projection command
 
-AgInfer provides one fail-closed SM120 command for the fixed non-overlapping
+AgInfer provides one fail-closed SM89 command for the fixed non-overlapping
 vision patch projection
 
 ```text
@@ -21,8 +21,7 @@ NHWC output and removes the separate output transpose.
 This is one prepared provider command containing two caller-stream operations:
 one AOT layout kernel and one exact cuBLASLt algorithm. `Execute` does not
 allocate, synchronize, load a module, run a heuristic, select a tactic or use a
-fallback. CUTLASS is already present transitively in the pinned FlashInfer
-source tree, but is not needed for this F32 cell: the installed cuBLASLt
+fallback. CUTLASS is not needed for this F32 cell: the installed cuBLASLt
 algorithm passed reconstruction, correctness and capture gates at the real
 shape, while the only missing work is the model-independent patch layout
 transform.

@@ -4,7 +4,7 @@
 lowering, plans command-order storage, packs referenced weights, and writes one
 candidate AIM. It does not accept an executable plan or copy commands from an
 existing AIM. The only source frontend currently exposed here is the fixed
-PI0.5 tensor-input profile on SM89 or SM120. The target comes from the CUBIN
+PI0.5 tensor-input profile on SM89. The target comes from the CUBIN
 kernel build record; fixed algorithms must name the same target. This is not a general model-support or
 production-release claim.
 
@@ -135,7 +135,7 @@ and interleaved BSHD output. `--workspace-limit BYTES` explicitly changes the
 linear/patch budget (0..64 MiB); it is recorded in every request. A different
 budget may select a different reduction algorithm and change numerical outputs,
 so it requires new model validation, not just a successful AlgoCheck.
-Selection requires an SM89 or SM120 device matching the CUBIN. The probe
+Selection requires an SM89 device matching the CUBIN. The probe
 records the device's cuBLASLt version; every selected payload pins it and the
 runtime refuses any other version. `AGINFER_BUILD_COMPILER_TOOLS=OFF` omits the helper from CUDA builds; it
 is never linked into `aginfer_runtime` and is not needed at deployment.

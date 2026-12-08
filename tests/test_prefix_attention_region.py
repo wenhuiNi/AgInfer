@@ -3,7 +3,7 @@ from __future__ import annotations
 import dataclasses
 import unittest
 
-from aginfer.errors import FormatError, ValidationError
+from aginfer.errors import ValidationError
 from aginfer.ir import DType, Device, Function, Op, Program, Region, TensorType, Value
 from aginfer.lowering import (
     OperandAccess,
@@ -12,19 +12,14 @@ from aginfer.lowering import (
     build_memory_plan,
 )
 from aginfer.providers import (
-    FLASHINFER_ATTENTION_PAYLOAD,
-    FlashInferPrefixAttentionPayload,
-    FlashInferPrefixAttentionProblem,
-    FlashInferPrefixAttentionValidationReceipt,
-    dump_flashinfer_attention_partial_lowering,
-    lower_flashinfer_prefix_attention_commands,
-    make_flashinfer_prefix_attention_capabilities,
+    PrefixAttentionProblem,
+    dump_attention_partial_lowering,
+    lower_prefix_attention_commands,
 )
+from aginfer.providers.build_binding import BuildBinding
+from aginfer.providers.rounded_attention import RoundedAttentionPayload
 from aginfer.schema import CudaArch
 
-
-IMPLEMENTATION_DIGEST = "7" * 64
-PAD_MASK_DIGEST = "8" * 64
 
 
 def _program() -> Program:
@@ -110,93 +105,44 @@ def _program() -> Program:
     )
 
 
-def _receipt() -> FlashInferPrefixAttentionValidationReceipt:
-    return FlashInferPrefixAttentionValidationReceipt(
-        problem=FlashInferPrefixAttentionProblem(CudaArch.SM120),
-        implementation_sha256=IMPLEMENTATION_DIGEST,
-        implementation_bytes=120_000,
-        cuda_compiler_version=12_080,
-        cuda_runtime_version=12_080,
-        cuda_driver_version=13_000,
-        pad_mask_sha256=PAD_MASK_DIGEST,
-        valid_tokens=558,
-        fully_masked_rows=410,
-        normal_launches=2,
-        normal_repeat_bit_exact=True,
-        capture_replay_bit_exact=True,
-        capture_matches_normal=True,
-        full_output_compared=True,
-        finite_mask_rows_compared=True,
-        hard_mask_negative_detected=True,
-        cosine=0.999999,
-        max_abs=0.0001220703125,
-        p99_abs=0.00006103515625,
-        contains_ptx=False,
-        fa3_custom_mask_supported=False,
-        fa3_sm120_compiles=False,
-    )
+def _binding() -> BuildBinding:
+    payload = RoundedAttentionPayload(CudaArch.SM89, 2, 64_000, "7" * 64)
+    return BuildBinding((PrefixAttentionProblem(CudaArch.SM89),), (payload,), 5)
 
 
-class FlashInferPrefixAttentionProviderTests(unittest.TestCase):
-    def test_problem_and_payload_are_exact_and_fail_closed(self) -> None:
+class PrefixAttentionRegionTests(unittest.TestCase):
+    def test_problem_accepts_only_exact_prefix_attention(self) -> None:
         inventory = build_lowering_inventory(_program())
         item = next(
             op for op in inventory.ops if op.opcode == "scaled_dot_product_attention"
         )
-        problem = FlashInferPrefixAttentionProblem.from_inventory(
-            item, target_arch=CudaArch.SM120
+        problem = PrefixAttentionProblem.from_inventory(
+            item, target_arch=CudaArch.SM89
         )
-        self.assertEqual(problem, FlashInferPrefixAttentionProblem(CudaArch.SM120))
+        self.assertEqual(problem, PrefixAttentionProblem(CudaArch.SM89))
         with self.assertRaisesRegex(ValidationError, "prefix envelope"):
-            FlashInferPrefixAttentionProblem.from_inventory(
+            PrefixAttentionProblem.from_inventory(
                 dataclasses.replace(item, attributes=item.attributes[:-1]),
-                target_arch=CudaArch.SM120,
+                target_arch=CudaArch.SM89,
             )
-
-        payload = FlashInferPrefixAttentionPayload(problem)
-        encoded = payload.to_bytes()
-        self.assertEqual(len(encoded), 192)
-        self.assertEqual(FlashInferPrefixAttentionPayload.from_bytes(encoded), payload)
-        fields = list(FLASHINFER_ATTENTION_PAYLOAD.unpack(encoded))
-        fields[16] = 120
-        with self.assertRaisesRegex(FormatError, "exact variant"):
-            FlashInferPrefixAttentionPayload.from_bytes(
-                FLASHINFER_ATTENTION_PAYLOAD.pack(*fields)
-            )
-
-    def test_receipt_requires_finite_rows_negative_control_and_fa3_audit(self) -> None:
-        receipt = _receipt()
-        for field, value, message in (
-            ("fully_masked_rows", 0, "must be positive"),
-            ("finite_mask_rows_compared", False, "finite-mask"),
-            ("hard_mask_negative_detected", False, "negative control"),
-            ("fa3_custom_mask_supported", True, "custom-mask refusal"),
-            ("fa3_sm120_compiles", True, "compile blocker"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(
-                ValidationError, message
-            ):
-                dataclasses.replace(receipt, **{field: value})
 
     def test_region_lowering_fuses_four_mask_ops_attention_and_transpose(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory_plan = build_memory_plan(schedule)
-        receipt = _receipt()
-        capabilities = make_flashinfer_prefix_attention_capabilities(
-            inventory, receipt, target_arch=CudaArch.SM120
-        )
-        self.assertEqual(len(capabilities), 1)
-        lowering = lower_flashinfer_prefix_attention_commands(
-            schedule, inventory, memory_plan, receipt, target_arch=CudaArch.SM120
+        binding = _binding()
+        lowering = lower_prefix_attention_commands(
+            schedule, inventory, memory_plan, binding, target_arch=CudaArch.SM89
         )
         self.assertTrue(lowering.complete)
+        self.assertEqual(len(lowering.capabilities), 1)
         self.assertEqual(len(lowering.commands), 1)
         self.assertEqual(lowering.fused_execution_indices, (0, 1, 2, 3, 4, 5))
         self.assertEqual(lowering.elided_execution_indices, (6,))
         command = lowering.commands[0].command
+        self.assertEqual(command.provider_id, 5)
+        self.assertEqual(command.payload, binding.payload().to_bytes())
         self.assertEqual(
             tuple(item.access for item in command.operands),
             (
@@ -215,12 +161,12 @@ class FlashInferPrefixAttentionProviderTests(unittest.TestCase):
             schedule.values[command.operands[4].value_id].type.shape,
             (1, 968, 8, 256),
         )
-        again = lower_flashinfer_prefix_attention_commands(
-            schedule, inventory, memory_plan, receipt, target_arch=CudaArch.SM120
+        again = lower_prefix_attention_commands(
+            schedule, inventory, memory_plan, binding, target_arch=CudaArch.SM89
         )
         self.assertEqual(
-            dump_flashinfer_attention_partial_lowering(lowering),
-            dump_flashinfer_attention_partial_lowering(again),
+            dump_attention_partial_lowering(lowering),
+            dump_attention_partial_lowering(again),
         )
 
 

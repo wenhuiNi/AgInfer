@@ -1,8 +1,7 @@
 # AOT CUDA vision attention provider v1
 
 The built-in AOT CUDA provider implements one exact F32 vision-attention
-region that is not covered by the pinned FlashInfer FA2 variant. It does not
-claim a generic attention envelope.
+region. It does not claim a generic attention envelope.
 
 ## Exact region
 
@@ -46,7 +45,7 @@ The 192-byte numeric payload binds the exact tensor dimensions, dtypes,
 layouts, scale, mask semantics, launch geometry, CUBIN byte size, and CUBIN
 SHA-256. It contains no pointers or symbol strings.
 
-`AotVisionAttentionCommand::Prepare` validates the payload, active SM120
+`AotVisionAttentionCommand::Prepare` validates the payload, active SM89
 target, caller-owned module identity, tensor sizes, alignment, output
 non-aliasing, and fixed symbol. `Execute` performs one driver launch on the
 caller stream. It does not allocate, synchronize, load modules, inspect the

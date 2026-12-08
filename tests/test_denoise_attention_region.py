@@ -3,7 +3,7 @@ from __future__ import annotations
 import dataclasses
 import unittest
 
-from aginfer.errors import FormatError, ValidationError
+from aginfer.errors import ValidationError
 from aginfer.ir import DType, Device, Function, Op, Program, Region, TensorType, Value
 from aginfer.lowering import (
     OperandAccess,
@@ -12,18 +12,14 @@ from aginfer.lowering import (
     build_memory_plan,
 )
 from aginfer.providers import (
-    FLASHINFER_ATTENTION_PAYLOAD,
-    FlashInferAttentionPayload,
-    FlashInferAttentionProblem,
-    FlashInferAttentionValidationReceipt,
-    dump_flashinfer_attention_partial_lowering,
-    lower_flashinfer_attention_commands,
-    make_flashinfer_attention_capabilities,
+    DenoiseAttentionProblem,
+    dump_attention_partial_lowering,
+    lower_denoise_attention_commands,
 )
+from aginfer.providers.build_binding import BuildBinding
+from aginfer.providers.rounded_attention import RoundedAttentionPayload
 from aginfer.schema import CudaArch
 
-
-IMPLEMENTATION_DIGEST = "3" * 64
 
 
 def _program() -> Program:
@@ -85,92 +81,44 @@ def _program() -> Program:
     )
 
 
-def _receipt() -> FlashInferAttentionValidationReceipt:
-    return FlashInferAttentionValidationReceipt(
-        FlashInferAttentionProblem(CudaArch.SM120),
-        IMPLEMENTATION_DIGEST,
-        100_000,
-        12_080,
-        12_080,
-        13_000,
-        2,
-        True,
-        True,
-        True,
-        True,
-        0,
-        0.9999988,
-        0.0001220703125,
-        0.00006103515625,
-        False,
-    )
+def _binding() -> BuildBinding:
+    payload = RoundedAttentionPayload(CudaArch.SM89, 1, 64_000, "3" * 64)
+    return BuildBinding((DenoiseAttentionProblem(CudaArch.SM89),), (payload,), 5)
 
 
-class FlashInferAttentionProviderTests(unittest.TestCase):
+class DenoiseAttentionRegionTests(unittest.TestCase):
     def test_problem_accepts_only_exact_denoise_attention(self) -> None:
         inventory = build_lowering_inventory(_program())
         item = next(op for op in inventory.ops if op.opcode == "scaled_dot_product_attention")
         self.assertEqual(
-            FlashInferAttentionProblem.from_inventory(item, target_arch=CudaArch.SM120),
-            FlashInferAttentionProblem(CudaArch.SM120),
+            DenoiseAttentionProblem.from_inventory(item, target_arch=CudaArch.SM89),
+            DenoiseAttentionProblem(CudaArch.SM89),
         )
         with self.assertRaisesRegex(ValidationError, "denoise envelope"):
-            FlashInferAttentionProblem.from_inventory(
+            DenoiseAttentionProblem.from_inventory(
                 dataclasses.replace(item, attributes=item.attributes[:-1]),
-                target_arch=CudaArch.SM120,
+                target_arch=CudaArch.SM89,
             )
         with self.assertRaisesRegex(ValidationError, "delivered AOT architecture"):
-            FlashInferAttentionProblem.from_inventory(item, target_arch=CudaArch.SM110)
-
-    def test_payload_is_fixed_and_fail_closed(self) -> None:
-        payload = FlashInferAttentionPayload(
-            FlashInferAttentionProblem(CudaArch.SM120)
-        )
-        encoded = payload.to_bytes()
-        self.assertEqual(len(encoded), 192)
-        self.assertEqual(FlashInferAttentionPayload.from_bytes(encoded), payload)
-        fields = list(FLASHINFER_ATTENTION_PAYLOAD.unpack(encoded))
-        fields[14] = 51
-        with self.assertRaisesRegex(FormatError, "exact variant"):
-            FlashInferAttentionPayload.from_bytes(
-                FLASHINFER_ATTENTION_PAYLOAD.pack(*fields)
-            )
-        with self.assertRaisesRegex(FormatError, "fixed size"):
-            FlashInferAttentionPayload.from_bytes(encoded[:-1])
-
-    def test_receipt_requires_real_correctness_capture_and_no_ptx(self) -> None:
-        receipt = _receipt()
-        for field, value, message in (
-            ("normal_launches", 1, "two normal"),
-            ("capture_replay_bit_exact", False, "capture replay"),
-            ("fully_masked_rows", 1, "no fully-masked"),
-            ("cosine", 0.9, "correctness gate"),
-            ("max_abs", 1.0, "correctness gate"),
-            ("contains_ptx", True, "must not contain PTX"),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(
-                ValidationError, message
-            ):
-                dataclasses.replace(receipt, **{field: value})
+            DenoiseAttentionProblem.from_inventory(item, target_arch=CudaArch.SM110)
 
     def test_region_lowering_fuses_mask_broadcast_attention_and_transpose(self) -> None:
         program = _program()
         inventory = build_lowering_inventory(program)
         schedule = build_execution_schedule(program)
         memory_plan = build_memory_plan(schedule)
-        receipt = _receipt()
-        capabilities = make_flashinfer_attention_capabilities(
-            inventory, receipt, target_arch=CudaArch.SM120
-        )
-        self.assertEqual(len(capabilities), 1)
-        lowering = lower_flashinfer_attention_commands(
-            schedule, inventory, memory_plan, receipt, target_arch=CudaArch.SM120
+        binding = _binding()
+        lowering = lower_denoise_attention_commands(
+            schedule, inventory, memory_plan, binding, target_arch=CudaArch.SM89
         )
         self.assertTrue(lowering.complete)
+        self.assertEqual(len(lowering.capabilities), 1)
         self.assertEqual(len(lowering.commands), 1)
         self.assertEqual(lowering.fused_execution_indices, (0, 1, 2))
         self.assertEqual(lowering.elided_execution_indices, (3,))
         command = lowering.commands[0].command
+        self.assertEqual(command.provider_id, 5)
+        self.assertEqual(command.payload, binding.payload().to_bytes())
         self.assertEqual(
             tuple(item.access for item in command.operands),
             (
@@ -189,12 +137,12 @@ class FlashInferAttentionProviderTests(unittest.TestCase):
             schedule.values[command.operands[4].value_id].type.shape,
             (1, 50, 8, 256),
         )
-        again = lower_flashinfer_attention_commands(
-            schedule, inventory, memory_plan, receipt, target_arch=CudaArch.SM120
+        again = lower_denoise_attention_commands(
+            schedule, inventory, memory_plan, binding, target_arch=CudaArch.SM89
         )
         self.assertEqual(
-            dump_flashinfer_attention_partial_lowering(lowering),
-            dump_flashinfer_attention_partial_lowering(again),
+            dump_attention_partial_lowering(lowering),
+            dump_attention_partial_lowering(again),
         )
 
 

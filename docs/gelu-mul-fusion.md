@@ -22,7 +22,7 @@ The kernel uses the existing GELU implementation, **rounds its result to BF16**,
 then multiplies in F32 and rounds to BF16 as the original multiply did. It does
 not combine gate/up GEMMs, alter the activation formula, relax compiler math
 flags or remove an intermediate rounding. The fixed 128-byte `AIGMU1` payload
-binds SM120, element count and module identity. Bind checks access, size,
+binds SM89, element count and module identity. Bind checks access, size,
 alignment and output/input overlap. Inputs may alias each other, but output
 may overlap neither input. Capture records one native launch; candidate build
 capabilities are not promoted to validated receipts by the compiler.
