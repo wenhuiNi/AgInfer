@@ -16,7 +16,7 @@ option(AGINFER_VERIFY_AIM_CHECKSUMS
        "Verify all AIM container checksums on load (always enabled in Debug)" OFF)
 set(AGINFER_AIM_CHECKSUMS_ENABLED
     "$<OR:$<CONFIG:Debug>,$<BOOL:${AGINFER_VERIFY_AIM_CHECKSUMS}>>")
-set(AGINFER_CUDA_ARCH "120" CACHE STRING
+set(AGINFER_CUDA_ARCH "89" CACHE STRING
     "CUDA architecture number for the deployed AOT kernel bundle")
 
 add_library(aginfer_runtime STATIC
@@ -387,7 +387,8 @@ if(BUILD_TESTING)
       add_dependencies(aginfer_dev cuda_graph_fixture)
     endif()
   endif()
-  if(AGINFER_ENABLE_CUDA AND AGINFER_BUILD_CUDA_TESTS AND AGINFER_CUDA_ARCH STREQUAL "120")
+  # These fixtures and expectations are SM89 contracts.
+  if(AGINFER_ENABLE_CUDA AND AGINFER_BUILD_CUDA_TESTS AND AGINFER_CUDA_ARCH STREQUAL "89")
     add_executable(packed_linear_cuda_test tests/packed_linear_test.cc)
     target_compile_definitions(packed_linear_cuda_test PRIVATE TEST_CUDA=1)
     target_compile_features(packed_linear_cuda_test PRIVATE cxx_std_20)

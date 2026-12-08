@@ -43,7 +43,7 @@ def fixture(dynamic=False, unknown=False, stateful=False, module_bytes=1000, mod
         if op.opcode == "state_read":
             continue
         kind = AotActivationProblem if op.opcode == "silu" else AotPointwiseProblem
-        problem = kind.from_inventory(by_site[op.site], target_arch=CudaArch.SM120)
+        problem = kind.from_inventory(by_site[op.site], target_arch=CudaArch.SM89)
         payload = CudaKernelPayload.for_problem(problem, module_bytes=module_bytes, module_sha256=module_sha256).to_bytes()
         command = ProviderCommand(CommandTag.CUDA_KERNEL, 99 if unknown else 2, 1, 0,
             hashlib.sha256(payload).hexdigest(),
@@ -51,7 +51,7 @@ def fixture(dynamic=False, unknown=False, stateful=False, module_bytes=1000, mod
             tuple(CommandOperand(v, OperandAccess.WRITE) for v in op.outputs), payload)
         placements.append(CommandPlacement(op.execution_index, (op.execution_index,), command))
     memory = replan_memory_for_commands(schedule, memory, placements)
-    stream = assemble_command_stream(schedule, memory, placements, target_arch=CudaArch.SM120)
+    stream = assemble_command_stream(schedule, memory, placements, target_arch=CudaArch.SM89)
     return inventory, schedule, memory, stream, tuple(placements)
 
 

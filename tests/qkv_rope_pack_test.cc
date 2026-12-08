@@ -35,13 +35,13 @@ int main(int argc, char** argv) { try {
 #ifdef TEST_CUDA
   CHECK(argc == 3);
   auto cubin = Read(argv[2]);
-  auto made = CudaDriver::Create(120); CHECK(made.ok()); auto driver = std::move(made.value());
+  auto made = CudaDriver::Create(89); CHECK(made.ok()); auto driver = std::move(made.value());
   auto loaded = driver.LoadModule(cubin.data()); CHECK(loaded.ok());
   Sha256 hasher; hasher.Update(cubin.data(),cubin.size()); auto sha = hasher.Final();
   std::uint64_t size = cubin.size();
   for (unsigned i=0;i<8;++i) payload[32+i] = (size >> (8*i)) & 255;
   std::copy(sha.begin(),sha.end(),payload.begin()+40);
-  CommandModule module{120,size,sha,&driver,loaded.value()};
+  CommandModule module{89,size,sha,&driver,loaded.value()};
   std::array<CommandBuffer,7> b{};
   std::array<std::size_t,7> sizes{256000,200,495616,495616,204800,521216,521216};
   for (int i=0;i<7;++i) {

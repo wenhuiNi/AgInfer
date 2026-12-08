@@ -57,7 +57,7 @@ int main(int argc,char**argv){try{
     if(i==0)original_x=data;
   }
   CommandBuffer work{alloc(p.workspace_bytes),p.workspace_bytes,CommandOperandAccess::kReadWrite};
-  CommandModule module;module.arch=120;
+  CommandModule module;module.arch=89;
   std::unique_ptr<PreparedCommand> command;
   Ok(PreparePackedLinear(payload,b,work,module,&command));Check(command->NeedsLibraryPreflight());
   std::vector<std::unique_ptr<CublasLtLinearCommand>> baseline(p.batch);

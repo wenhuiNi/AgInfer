@@ -11,7 +11,7 @@ void Check(bool x) {if(!x)throw std::runtime_error("grouped softmax contract fai
 int main(int argc,char**argv) {try {
   Check(argc==2);std::ifstream f(argv[1],std::ios::binary);Check(bool(f));
   std::vector<char> cubin{std::istreambuf_iterator<char>(f),{}};
-  auto made=CudaDriver::Create(120);Check(made.ok());auto driver=std::move(made.value());
+  auto made=CudaDriver::Create(89);Check(made.ok());auto driver=std::move(made.value());
   auto module=driver.LoadModule(cubin.data());Check(module.ok());
   cudaStream_t stream;Check(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking)==cudaSuccess);
   for(int q:{50,968}) {

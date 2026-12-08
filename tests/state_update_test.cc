@@ -29,9 +29,9 @@ int main(int argc,char** argv) {try {
   Check(argc==3);auto cubin=Read(argv[2]);
   Sha256 h;h.Update(cubin.data(),cubin.size());auto sha=h.Final();
   Put(payload,40,cubin.size());std::copy(sha.begin(),sha.end(),payload.begin()+48);
-  auto made=CudaDriver::Create(120);Check(made.ok());auto driver=std::move(made.value());
+  auto made=CudaDriver::Create(89);Check(made.ok());auto driver=std::move(made.value());
   auto loaded=driver.LoadModule(cubin.data());Check(loaded.ok());
-  CommandModule module{120,cubin.size(),sha,&driver,loaded.value()};
+  CommandModule module{89,cubin.size(),sha,&driver,loaded.value()};
   std::array<CommandBuffer,4> buffers{};
   for(int i=0;i<4;++i) {
     buffers[i].bytes=2*p.total;Check(cudaMalloc(&buffers[i].data,buffers[i].bytes)==cudaSuccess);

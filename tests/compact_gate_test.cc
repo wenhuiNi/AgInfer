@@ -30,13 +30,13 @@ int main(int argc,char** argv) {try {
     Check(!ParseCompactGatePayload(data.data(),127,&p).ok());
   }
 #ifdef TEST_CUDA
-  Check(argc==3);auto cubin=Read(argv[2]);auto made=CudaDriver::Create(120);Check(made.ok());
+  Check(argc==3);auto cubin=Read(argv[2]);auto made=CudaDriver::Create(89);Check(made.ok());
   auto driver=std::move(made.value());auto loaded=driver.LoadModule(cubin.data());Check(loaded.ok());
   Sha256 hash;hash.Update(cubin.data(),cubin.size());auto sha=hash.Final();
   auto size=std::uint64_t(cubin.size());for(int j=0;j<8;++j)base[24+j]=(size>>(8*j))&255;
   std::copy(sha.begin(),sha.end(),base.begin()+32);
   auto norm=base,res=base,fused=base;std::memcpy(norm.data(),"AIANG1\0",8);std::memcpy(res.data(),"AIGRD1\0",8);std::memcpy(fused.data(),"AIGRN1\0",8);
-  CommandModule module{120,cubin.size(),sha,&driver,loaded.value()};
+  CommandModule module{89,cubin.size(),sha,&driver,loaded.value()};
   // hidden, modulation, new norm, old norm, old gate, activation, residual, new out, old out
   std::array<CommandBuffer,13> b{};
   for(int i=0;i<13;++i) {

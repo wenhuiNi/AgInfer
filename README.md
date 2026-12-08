@@ -135,19 +135,16 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -m unittest discover -s tests
 ```
 
 Build the default CUDA runtime, native providers, and target-specific AOT
-kernel bundle, then run the C++ contract tests. The default target is `sm120`:
+kernel bundle, then run the C++ contract tests. The target is `sm89`,
+the only supported deployment architecture; no submodule is needed:
 
 ```bash
-git submodule update --init third_party/flashinfer
-git -C third_party/flashinfer submodule update --init 3rdparty/cccl
 cmake -S . -B build
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-Only the pinned FlashInfer and CCCL sources are consumed; the deployment
-runtime has no Python/JIT dependency. See the
-[exact attention provider contract](docs/flashinfer-attention.md).
+The deployment runtime has no Python/JIT dependency.
 
 The build also produces `libaginfer.so` (C ABI symbols only) for the
 `aginfer.runtime` ctypes binding and the `aginfer_run` reference runner; see
@@ -155,9 +152,8 @@ The build also produces `libaginfer.so` (C ABI symbols only) for the
 `libaginfer_dev.so` and `aginfer.dev` run the same commands one at a time for
 development; see [dynamic mode](docs/dev-ops.md).
 
-Select another supported deployment architecture explicitly with
-`-DAGINFER_CUDA_ARCH=89` or `110`. A contract-only build without the CUDA
-Toolkit/provider link is available as an intentional opt-out:
+A contract-only build without the CUDA Toolkit/provider link is available as an
+intentional opt-out:
 
 ```bash
 cmake -S . -B build-contract -DAGINFER_ENABLE_CUDA=OFF
@@ -167,12 +163,11 @@ ctest --test-dir build-contract --output-on-failure
 
 The repository tests do not claim model-level correctness or performance.
 
-On a supported GPU, the direct CUDA execution cell can be enabled explicitly;
-the architecture must match the active device:
+On an SM89 GPU, the CUDA execution tests can be enabled explicitly. The packed
+linear cases lock cuBLASLt 12.8.5 (`120805`) algorithms:
 
 ```bash
-cmake -S . -B build-gpu -DAGINFER_BUILD_CUDA_TESTS=ON \
-  -DAGINFER_CUDA_ARCH=120
+cmake -S . -B build-gpu -DAGINFER_BUILD_CUDA_TESTS=ON
 cmake --build build-gpu -j
 ctest --test-dir build-gpu --output-on-failure
 ```

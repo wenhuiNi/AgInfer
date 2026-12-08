@@ -124,21 +124,18 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -m unittest discover -s tests
 ```
 
 构建默认 CUDA Runtime、native providers 和目标架构 AOT kernel bundle，然后运行
-C++ contract tests。默认目标为 `sm120`：
+C++ contract tests。目标架构为 `sm89`，也是唯一支持的部署架构；
+不需要初始化 submodule：
 
 ```bash
-git submodule update --init third_party/flashinfer
-git -C third_party/flashinfer submodule update --init 3rdparty/cccl
 cmake -S . -B build
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-构建只消费固定版本的 FlashInfer 与 CCCL 源码，部署 Runtime 不依赖 Python/JIT。
-精确支持边界见 [attention provider contract](docs/flashinfer-attention.md)。
+部署 Runtime 不依赖 Python/JIT。
 
-可用 `-DAGINFER_CUDA_ARCH=89` 或 `110` 显式选择其他支持的部署架构。如只需
-不链接 CUDA Toolkit/provider 的 contract build，可显式关闭 CUDA：
+如只需不链接 CUDA Toolkit/provider 的 contract build，可显式关闭 CUDA：
 
 ```bash
 cmake -S . -B build-contract -DAGINFER_ENABLE_CUDA=OFF
@@ -148,11 +145,11 @@ ctest --test-dir build-contract --output-on-failure
 
 仓库测试不代表模型级正确性或性能结论。
 
-在受支持的 GPU 上可以显式开启直接 CUDA 执行 cell；架构必须与当前设备一致：
+在 SM89 GPU 上可以显式开启 CUDA 执行测试。其中 packed linear 用例锁定了
+cuBLASLt 12.8.5（`120805`）的算法：
 
 ```bash
-cmake -S . -B build-gpu -DAGINFER_BUILD_CUDA_TESTS=ON \
-  -DAGINFER_CUDA_ARCH=120
+cmake -S . -B build-gpu -DAGINFER_BUILD_CUDA_TESTS=ON
 cmake --build build-gpu -j
 ctest --test-dir build-gpu --output-on-failure
 ```

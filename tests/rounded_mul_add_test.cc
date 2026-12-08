@@ -32,11 +32,11 @@ int main(int argc,char** argv) {try {
   Check(ParseRoundedMulAddPayload(unaligned.data()+1,128,&p).ok());
   Check(!ParseRoundedMulAddPayload(payload.data(),127,&p).ok());
 #ifdef TEST_CUDA
-  Check(argc==3);auto cubin=Read(argv[2]);auto made=CudaDriver::Create(120);Check(made.ok());
+  Check(argc==3);auto cubin=Read(argv[2]);auto made=CudaDriver::Create(89);Check(made.ok());
   auto driver=std::move(made.value());auto loaded=driver.LoadModule(cubin.data());Check(loaded.ok());
   Sha256 hash;hash.Update(cubin.data(),cubin.size());auto sha=hash.Final();
   Put64(payload,24,cubin.size());std::copy(sha.begin(),sha.end(),payload.begin()+32);
-  CommandModule module{120,cubin.size(),sha,&driver,loaded.value()};
+  CommandModule module{89,cubin.size(),sha,&driver,loaded.value()};
   auto mul=driver.GetFunction(module.module,"aginfer_mul_bf16"),add=driver.GetFunction(module.module,"aginfer_add_bf16");
   Check(mul.ok()&&add.ok());cudaStream_t stream;
   Check(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking)==cudaSuccess);

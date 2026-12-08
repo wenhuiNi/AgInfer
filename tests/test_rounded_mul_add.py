@@ -61,5 +61,5 @@ class RoundedMulAddTests(unittest.TestCase):
 
 if __name__=='__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--fixture':
-        Path(sys.argv[2]).write_bytes(RoundedMulAddPayload(RoundedMulAddProblem(CudaArch.SM120,51200),64000,'6'*64).to_bytes())
+        Path(sys.argv[2]).write_bytes(RoundedMulAddPayload(RoundedMulAddProblem(CudaArch.SM89,51200),64000,'6'*64).to_bytes())
     else:unittest.main()
